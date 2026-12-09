@@ -24,7 +24,7 @@ compile_error!("activated has no backend for this platform");
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 use crate::output::Wanted;
 use crate::render::Spec;
@@ -57,8 +57,28 @@ struct Args {
   output: Vec<String>,
 
   /// Draw fully opaque, as Windows does in high contrast mode
-  #[arg(long)]
-  high_contrast: bool,
+  ///
+  /// With auto the system's contrast setting decides, where it has one.
+  #[arg(long, value_enum, value_name = "MODE", default_value_t = HighContrast::Auto)]
+  high_contrast: HighContrast,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum HighContrast {
+  Off,
+  On,
+  Auto,
+}
+
+impl HighContrast {
+  /// The fixed choice, or `None` to follow the system.
+  fn fixed(self) -> Option<bool> {
+    match self {
+      HighContrast::Off => Some(false),
+      HighContrast::On => Some(true),
+      HighContrast::Auto => None,
+    }
+  }
 }
 
 fn main() -> ExitCode {
@@ -73,9 +93,12 @@ fn main() -> ExitCode {
       body: args.body,
       font_path: font.path,
       font_index: font.index,
-      high_contrast: args.high_contrast,
     };
-    backend::run(spec, Wanted::from_names(args.output))
+    backend::run(
+      spec,
+      Wanted::from_names(args.output),
+      args.high_contrast.fixed(),
+    )
   };
   match run() {
     Ok(()) => ExitCode::SUCCESS,

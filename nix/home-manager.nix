@@ -18,7 +18,7 @@
     ++ flag "body" cfg.body
     ++ flag "font" cfg.font
     ++ lib.optionals (cfg.output != []) ["--output" (lib.concatStringsSep "," cfg.output)]
-    ++ lib.optional cfg.highContrast "--high-contrast";
+    ++ flag "high-contrast" cfg.highContrast;
 
   # systemd expands % and $ in ExecStart, which free text may contain. a script takes only
   # shell quoting
@@ -70,7 +70,15 @@ in {
       '';
     };
 
-    highContrast = lib.mkEnableOption "the fully opaque look of Windows high contrast mode";
+    highContrast = mkOption {
+      type = types.nullOr (types.enum ["off" "on" "auto"]);
+      default = null;
+      example = "on";
+      description = ''
+        Whether to draw fully opaque, as Windows does in high contrast mode. With `auto` the
+        system's contrast setting decides, which is also what null gives.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {

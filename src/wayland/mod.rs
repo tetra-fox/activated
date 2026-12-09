@@ -1,6 +1,7 @@
 //! The Wayland backend: a click-through layer-shell overlay on one output.
 
 mod app;
+mod contrast;
 mod cosmic;
 mod hyprland;
 mod kde;
@@ -8,7 +9,10 @@ mod overlay;
 mod primary;
 mod scale;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
+use smithay_client_toolkit::reexports::calloop::EventLoop;
+use smithay_client_toolkit::reexports::calloop::channel::{self, Event};
+use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
 
@@ -19,19 +23,27 @@ use app::App;
 /// Shows `spec` as an overlay until the compositor connection ends.
 ///
 /// The primary output is the one the compositor announces as such, and the
-/// first output where it announces none.
+/// first output where it announces none. `high_contrast` is `None` to follow
+/// the desktop's contrast preference.
 ///
 /// # Errors
 ///
 /// Fails when no compositor is reachable, when it lacks a protocol the overlay
 /// needs, when the connection breaks, or when the watermark cannot be rendered.
-pub fn run(spec: Spec, wanted: Wanted) -> Result<()> {
+pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()> {
   let connection =
     Connection::connect_to_env().context("cannot connect to a Wayland compositor")?;
   let (globals, mut queue) =
     registry_queue_init(&connection).context("cannot list Wayland globals")?;
   let handle = queue.handle();
-  let mut app = App::new(&globals, &handle, spec, wanted)?;
+  // the preference arrives later and off is what Windows starts from
+  let mut app = App::new(
+    &globals,
+    &handle,
+    spec,
+    wanted,
+    high_contrast.unwrap_or(false),
+  )?;
 
   // delivers the events of the objects bound in App::new: the details of
   // every output and the output order
@@ -43,8 +55,34 @@ pub fn run(spec: Spec, wanted: Wanted) -> Result<()> {
   }
   app.start(&handle);
 
-  loop {
-    queue.blocking_dispatch(&mut app)?;
-    app.take_failure()?;
+  let mut event_loop: EventLoop<App> =
+    EventLoop::try_new().context("cannot create an event loop")?;
+  let sources = event_loop.handle();
+  WaylandSource::new(connection, queue)
+    .insert(sources.clone())
+    .map_err(|error| anyhow!("cannot watch the compositor connection: {error}"))?;
+  if high_contrast.is_none() {
+    let (sender, receiver) = channel::channel();
+    sources
+      .insert_source(receiver, |event, (), app: &mut App| {
+        // the other event is the end of the thread, which leaves the last
+        // preference in place
+        if let Event::Msg(high_contrast) = event {
+          app.set_high_contrast(high_contrast);
+        }
+      })
+      .map_err(|error| anyhow!("cannot watch the contrast preference: {error}"))?;
+    contrast::watch(sender)?;
   }
+
+  let signal = event_loop.get_signal();
+  event_loop
+    .run(None, &mut app, |app| {
+      if app.has_failed() {
+        signal.stop();
+      }
+    })
+    .context("compositor connection broke")?;
+  app.take_failure()?;
+  Err(anyhow!("event loop ended"))
 }

@@ -23,8 +23,6 @@ pub struct Spec {
   pub font_path: PathBuf,
   /// Index of the face in the font file.
   pub font_index: isize,
-  /// Whether to draw fully opaque, as Windows does in high contrast mode.
-  pub high_contrast: bool,
 }
 
 /// The screen a watermark is fitted to, in the terms Windows measures it in.
@@ -68,6 +66,7 @@ struct Paragraph<'a> {
 struct Rendered {
   dpi: i32,
   screen_width: i32,
+  high_contrast: bool,
   bitmap: Bitmap,
 }
 
@@ -79,11 +78,24 @@ pub struct Slot(Option<Rendered>);
 /// Renders one spec for any screen.
 pub struct Renderer {
   spec: Spec,
+  /// Whether to draw fully opaque, as Windows does in high contrast mode.
+  high_contrast: bool,
 }
 
 impl Renderer {
-  pub fn new(spec: Spec) -> Renderer {
-    Renderer { spec }
+  pub fn new(spec: Spec, high_contrast: bool) -> Renderer {
+    Renderer {
+      spec,
+      high_contrast,
+    }
+  }
+
+  /// Turns high contrast on or off. Returns whether that changed anything,
+  /// in which case every screen needs its frame again.
+  pub fn set_high_contrast(&mut self, high_contrast: bool) -> bool {
+    let changed = self.high_contrast != high_contrast;
+    self.high_contrast = high_contrast;
+    changed
   }
 
   /// Returns the watermark for `target` and its place there, as Windows
@@ -109,11 +121,18 @@ impl Renderer {
   /// Returns the bitmap for a screen `screen_width` physical pixels wide at `dpi`.
   fn bitmap<'a>(&self, slot: &'a mut Slot, dpi: i32, screen_width: i32) -> Result<&'a Bitmap> {
     let rendered = match slot.0.take() {
-      Some(rendered) if rendered.dpi == dpi && rendered.screen_width == screen_width => rendered,
+      Some(rendered)
+        if rendered.dpi == dpi
+          && rendered.screen_width == screen_width
+          && rendered.high_contrast == self.high_contrast =>
+      {
+        rendered
+      }
       _ => Rendered {
         dpi,
         screen_width,
-        bitmap: render(&self.spec, dpi, screen_width)?,
+        high_contrast: self.high_contrast,
+        bitmap: render(&self.spec, dpi, screen_width, self.high_contrast)?,
       },
     };
     Ok(&slot.0.insert(rendered).bitmap)
@@ -121,7 +140,7 @@ impl Renderer {
 }
 
 /// Renders `spec` for a screen `screen_width` physical pixels wide at `dpi`.
-fn render(spec: &Spec, dpi: i32, screen_width: i32) -> Result<Bitmap> {
+fn render(spec: &Spec, dpi: i32, screen_width: i32, high_contrast: bool) -> Result<Bitmap> {
   let library = Library::init().context("freetype failed to start")?;
   let max_width = screen_width / WRAP_DIVISOR;
   let measure = |text, points| -> Result<Paragraph> {
@@ -140,7 +159,7 @@ fn render(spec: &Spec, dpi: i32, screen_width: i32) -> Result<Bitmap> {
   );
   blend(&mut bitmap, &title, 0)?;
   blend(&mut bitmap, &body, usize::try_from(stack.body_top)?)?;
-  bitmap.apply_opacity(if spec.high_contrast {
+  bitmap.apply_opacity(if high_contrast {
     OPACITY_HIGH_CONTRAST
   } else {
     OPACITY

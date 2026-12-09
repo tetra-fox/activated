@@ -82,6 +82,7 @@ impl App {
     handle: &QueueHandle<App>,
     spec: Spec,
     wanted: Wanted,
+    high_contrast: bool,
   ) -> Result<App> {
     let compositor =
       CompositorState::bind(globals, handle).context("compositor lacks wl_compositor")?;
@@ -117,7 +118,7 @@ impl App {
       viewporter,
       fractional,
       pool,
-      renderer: Renderer::new(spec),
+      renderer: Renderer::new(spec, high_contrast),
       wanted,
       order: OutputOrder::default(),
       head_extender,
@@ -158,6 +159,20 @@ impl App {
   /// Whether the primary output arrives through extended output heads.
   pub fn extends_heads(&self) -> bool {
     self.head_extender.is_some()
+  }
+
+  /// Whether a handler ran into an error.
+  pub fn has_failed(&self) -> bool {
+    self.failure.is_some()
+  }
+
+  /// Draws every overlay again when `high_contrast` is a change.
+  pub fn set_high_contrast(&mut self, high_contrast: bool) {
+    if self.renderer.set_high_contrast(high_contrast) {
+      for index in 0..self.shown.len() {
+        self.redraw(index);
+      }
+    }
   }
 
   /// Returns the error a handler ran into, if any.
