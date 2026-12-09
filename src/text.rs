@@ -9,9 +9,10 @@ use freetype::face::LoadFlag;
 use freetype::{Face, Library, RenderMode};
 
 use crate::shape::{Advance, Glyph};
+use crate::watermark::blend::RGB_BYTES_PER_PIXEL;
 
-/// Subpixels per pixel in a FreeType LCD bitmap, and bytes per pixel drawn.
-const CHANNELS: usize = 3;
+/// Subpixels per pixel in a FreeType LCD bitmap, one per colour channel.
+const SUBPIXELS: usize = 3;
 
 /// The bytes of a font file, which the face reads its glyphs from.
 #[derive(Clone)]
@@ -106,8 +107,8 @@ impl Font {
   /// Draws `glyphs` in black onto `rgb`, the first with its pen at `left` and
   /// the top of the row at `top`.
   ///
-  /// `rgb` holds rows of `width` pixels of 3 bytes each, red first. Glyph parts
-  /// outside the buffer are clipped.
+  /// `rgb` holds rows of `width` pixels of [`RGB_BYTES_PER_PIXEL`] bytes each,
+  /// red first. Glyph parts outside the buffer are clipped.
   ///
   /// # Errors
   ///
@@ -155,8 +156,8 @@ fn darken(
   glyph: &freetype::Bitmap,
 ) -> Result<()> {
   let pitch = usize::try_from(glyph.pitch().unsigned_abs())?;
-  let glyph_width = usize::try_from(glyph.width())? / CHANNELS;
-  let height = rgb.len() / (width * CHANNELS);
+  let glyph_width = usize::try_from(glyph.width())? / SUBPIXELS;
+  let height = rgb.len() / (width * RGB_BYTES_PER_PIXEL);
   for (row, coverage) in glyph.buffer().chunks_exact(pitch).enumerate() {
     let Some(y) = offset(top, row).filter(|&y| y < height) else {
       continue;
@@ -165,8 +166,8 @@ fn darken(
       let Some(x) = offset(left, column).filter(|&x| x < width) else {
         continue;
       };
-      let pixel = &mut rgb[(y * width + x) * CHANNELS..][..CHANNELS];
-      let coverage = &coverage[column * CHANNELS..][..CHANNELS];
+      let pixel = &mut rgb[(y * width + x) * RGB_BYTES_PER_PIXEL..][..RGB_BYTES_PER_PIXEL];
+      let coverage = &coverage[column * SUBPIXELS..][..SUBPIXELS];
       for (value, &coverage) in pixel.iter_mut().zip(coverage) {
         let kept = u32::from(*value) * u32::from(u8::MAX - coverage) / 255;
         *value = u8::try_from(kept).expect("product of fractions fits");
