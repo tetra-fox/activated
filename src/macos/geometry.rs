@@ -8,6 +8,7 @@ use anyhow::{Result, ensure};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::render::Target;
+use crate::watermark::position::Work;
 
 /// A screen as AppKit describes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,15 +62,19 @@ impl Screen {
     self.pixels(self.frame.size.width)
   }
 
-  /// Right and bottom edge of the work area in physical pixels, measured from
-  /// the screen's top-left corner. Windows calls them `rcWork.right` and
-  /// `rcWork.bottom`.
-  fn work_edges(&self) -> Result<(i32, i32)> {
+  /// Edges of the work area in physical pixels, measured from the screen's
+  /// top-left corner.
+  fn work_edges(&self) -> Result<Work> {
     let (frame, visible) = (self.frame, self.visible);
-    let right = visible.origin.x + visible.size.width - frame.origin.x;
+    let left = visible.origin.x - frame.origin.x;
+    let right = left + visible.size.width;
     // y is up, so the lower edge of the work area is its origin
     let bottom = frame.origin.y + frame.size.height - visible.origin.y;
-    Ok((self.pixels(right)?, self.pixels(bottom)?))
+    Ok(Work {
+      left: self.pixels(left)?,
+      right: self.pixels(right)?,
+      bottom: self.pixels(bottom)?,
+    })
   }
 
   /// Returns where a bitmap of `size` pixels goes when its top-left corner is
@@ -114,6 +119,11 @@ mod tests {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
   }
 
+  fn edges(screen: &Screen) -> (i32, i32, i32) {
+    let work = screen.work_edges().unwrap();
+    (work.left, work.right, work.bottom)
+  }
+
   /// A 2x screen left of the primary one, with a Dock of 70 points and a menu
   /// bar of 25.
   fn screen(visible: NSRect) -> Screen {
@@ -127,26 +137,26 @@ mod tests {
   #[test]
   fn a_dock_at_the_bottom_raises_the_bottom_edge() {
     let screen = screen(rect(-1440.0, 170.0, 1440.0, 805.0));
-    assert_eq!(screen.work_edges().unwrap(), (2880, 1660));
+    assert_eq!(edges(&screen), (0, 2880, 1660));
   }
 
   #[test]
   fn a_dock_on_the_right_moves_the_right_edge() {
     let screen = screen(rect(-1440.0, 100.0, 1370.0, 875.0));
-    assert_eq!(screen.work_edges().unwrap(), (2740, 1800));
+    assert_eq!(edges(&screen), (0, 2740, 1800));
   }
 
   #[test]
-  fn a_dock_on_the_left_moves_no_edge() {
+  fn a_dock_on_the_left_moves_the_left_edge() {
     let screen = screen(rect(-1370.0, 100.0, 1370.0, 875.0));
-    assert_eq!(screen.work_edges().unwrap(), (2880, 1800));
+    assert_eq!(edges(&screen), (140, 2880, 1800));
   }
 
   #[test]
   fn the_image_is_measured_from_the_top_of_its_screen() {
     let screen = screen(rect(-1440.0, 170.0, 1440.0, 805.0));
     let size = (641, 95);
-    let origin = position::origin(screen.work_edges().unwrap(), size);
+    let origin = position::origin(screen.work_edges().unwrap(), size, false);
     assert_eq!(origin, (2127, 1486));
     // 1486 pixels down from y = 1000 is 257, and the image's origin is its
     // lower edge, 47.5 points further down. the window takes the whole points

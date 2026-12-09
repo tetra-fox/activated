@@ -9,6 +9,8 @@ edition = "2024"
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 freetype-rs = "0.38"
+harfrust = "0.16"
+unicode-bidi = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cosmic-protocols = { version = "0.2", default-features = false, features = ["client"] }

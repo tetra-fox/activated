@@ -33,6 +33,7 @@ use super::overlay::{self, Overlay, Parts};
 use super::scale::Scale;
 use crate::output::{self, Wanted};
 use crate::render::{Renderer, Slot, Spec, Target};
+use crate::watermark::position::Work;
 
 /// Namespace of the layer surface, for compositor rules.
 const NAMESPACE: &str = "activated";
@@ -294,7 +295,11 @@ impl App {
       scale_120: overlay.scale().as_120ths(),
       width: screen_width(&self.outputs, overlay.output())?,
       // layer shell tells the size of the work area and not where it starts
-      work: work.physical,
+      work: Work {
+        left: 0,
+        right: work.physical.0,
+        bottom: work.physical.1,
+      },
     };
     let frame = self.renderer.frame(slot, &target)?;
     overlay.present(&mut self.pool, &frame, work.logical)

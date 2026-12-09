@@ -3,6 +3,7 @@
 mod font;
 mod output;
 mod render;
+mod shape;
 mod text;
 mod watermark;
 

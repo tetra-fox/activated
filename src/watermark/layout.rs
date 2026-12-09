@@ -133,14 +133,24 @@ pub struct Stack {
   pub height: i32,
   /// Top of the second block in pixels.
   pub body_top: i32,
+  /// Left edge of the first block in pixels.
+  pub title_left: i32,
+  /// Left edge of the second block in pixels.
+  pub body_left: i32,
 }
 
-/// Stacks the body directly under the title, both from the left edge.
-pub fn stack(title: &Block, body: &Block) -> Stack {
+/// Stacks the body directly under the title. The two share their left edge,
+/// or their right edge when the text runs right to left (`rtl`). The spare
+/// columns stay on the right either way.
+pub fn stack(title: &Block, body: &Block, rtl: bool) -> Stack {
+  let width = title.width().max(body.width());
+  let left = |block: &Block| if rtl { width - block.width() } else { 0 };
   Stack {
-    width: title.width().max(body.width()) + PAD_RIGHT,
+    width: width + PAD_RIGHT,
     height: title.height() + body.height(),
     body_top: title.height(),
+    title_left: left(title),
+    body_left: left(body),
   }
 }
 
@@ -209,12 +219,26 @@ mod tests {
     let title = wrap("abcd", &[10; 4], 27, 1000);
     let body = wrap("abcdef gh", &[10; 9], 20, 60);
     assert_eq!(
-      stack(&title, &body),
+      stack(&title, &body, false),
       Stack {
         width: 66,
         height: 67,
-        body_top: 27
+        body_top: 27,
+        title_left: 0,
+        body_left: 0,
       }
+    );
+  }
+
+  #[test]
+  fn right_to_left_blocks_share_their_right_edge() {
+    let title = wrap("abcd", &[10; 4], 27, 1000);
+    let body = wrap("abcdef gh", &[10; 9], 20, 60);
+    let stack = stack(&title, &body, true);
+    // the body is 60 wide and the title 40. the padding stays on the right
+    assert_eq!(
+      (stack.width, stack.title_left, stack.body_left),
+      (66, 20, 0)
     );
   }
 

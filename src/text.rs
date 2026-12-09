@@ -7,23 +7,36 @@ use freetype::bitmap::PixelMode;
 use freetype::face::LoadFlag;
 use freetype::{Face, Library, RenderMode};
 
+use crate::shape::{Advance, Glyph};
+
 /// Subpixels per pixel in a FreeType LCD bitmap, and bytes per pixel drawn.
 const CHANNELS: usize = 3;
 
 /// A face at one pixel size.
 pub struct Font {
   face: Face,
+  /// Pixels in one em.
+  pixel_height: i32,
+  /// Font units in one em.
+  units_per_em: i32,
   ascent: i32,
   row_height: i32,
 }
 
 impl Font {
-  /// Opens face `index` of the font file at `path` with an em of `pixel_height` pixels.
+  /// Opens face `index` of the font file at `path` with an em of
+  /// `pixel_height` pixels, which is `units_per_em` font units.
   ///
   /// # Errors
   ///
   /// Fails when the file is not a font FreeType can scale to that size.
-  pub fn open(library: &Library, path: &Path, index: isize, pixel_height: i32) -> Result<Font> {
+  pub fn open(
+    library: &Library,
+    path: &Path,
+    index: isize,
+    pixel_height: i32,
+    units_per_em: i32,
+  ) -> Result<Font> {
     let face = library
       .new_face(path, index)
       .with_context(|| format!("cannot open font {}", path.display()))?;
@@ -36,6 +49,8 @@ impl Font {
     let descent = i32::try_from(-metrics.descender >> 6)?;
     Ok(Font {
       face,
+      pixel_height,
+      units_per_em,
       ascent,
       row_height: ascent + descent,
     })
@@ -46,32 +61,39 @@ impl Font {
     self.row_height
   }
 
-  /// Returns the advance of each `char` of `text` in pixels.
+  /// Returns the advance of `glyph` in pixels.
   ///
   /// # Errors
   ///
-  /// Fails when FreeType cannot load a glyph.
-  pub fn advances(&self, text: &str) -> Result<Vec<i32>> {
-    text.chars().map(|char| self.advance(char)).collect()
+  /// Fails when FreeType cannot load the glyph.
+  pub fn advance(&self, glyph: &Glyph) -> Result<i32> {
+    match glyph.advance {
+      // GDI ClearType keeps the advances of fully hinted aliased text. FreeType
+      // hints horizontally only for the mono target, so that load gives them
+      Advance::Own => {
+        self.load(glyph.id, LoadFlag::TARGET_MONO)?;
+        Ok(i32::try_from(self.face.glyph().advance().x >> 6)?)
+      }
+      Advance::Units(units) => Ok(self.pixels(units)),
+    }
   }
 
-  /// GDI ClearType keeps the advances of fully hinted aliased text. FreeType
-  /// hints horizontally only for the mono target, so that load gives them.
-  fn advance(&self, char: char) -> Result<i32> {
-    self.load(char, LoadFlag::TARGET_MONO)?;
-    Ok(i32::try_from(self.face.glyph().advance().x >> 6)?)
+  /// Converts font units to pixels, rounding to the nearest.
+  fn pixels(&self, units: i32) -> i32 {
+    crate::watermark::units::mul_div(units, self.pixel_height, self.units_per_em)
   }
 
-  /// Loads the outline of `char`. An embedded bitmap strike at this size would
-  /// replace it, with the strike's own advance and no subpixel coverage.
-  fn load(&self, char: char, target: LoadFlag) -> Result<()> {
+  /// Loads the outline of glyph `id`. An embedded bitmap strike at this size
+  /// would replace it, with the strike's own advance and no subpixel coverage.
+  fn load(&self, id: u32, target: LoadFlag) -> Result<()> {
     self
       .face
-      .load_char(char as usize, target | LoadFlag::NO_BITMAP)
-      .with_context(|| format!("cannot load glyph of {char:?}"))
+      .load_glyph(id, target | LoadFlag::NO_BITMAP)
+      .with_context(|| format!("cannot load glyph {id}"))
   }
 
-  /// Draws `text` in black onto `rgb` with its top-left corner at (0, `top`).
+  /// Draws `glyphs` in black onto `rgb`, the first with its pen at `left` and
+  /// the top of the row at `top`.
   ///
   /// `rgb` holds rows of `width` pixels of 3 bytes each, red first. Glyph parts
   /// outside the buffer are clipped.
@@ -79,24 +101,32 @@ impl Font {
   /// # Errors
   ///
   /// Fails when FreeType cannot load or render a glyph as an LCD bitmap.
-  pub fn draw(&self, text: &str, rgb: &mut [u8], width: usize, top: i32) -> Result<()> {
-    let mut pen = 0;
-    for char in text.chars() {
-      let advance = self.advance(char)?;
-      self.load(char, LoadFlag::TARGET_LCD)?;
+  pub fn draw(
+    &self,
+    glyphs: &[Glyph],
+    rgb: &mut [u8],
+    width: usize,
+    left: i32,
+    top: i32,
+  ) -> Result<()> {
+    let mut pen = left;
+    for shaped in glyphs {
+      let advance = self.advance(shaped)?;
+      self.load(shaped.id, LoadFlag::TARGET_LCD)?;
       let glyph = self.face.glyph();
       glyph
         .render_glyph(RenderMode::Lcd)
-        .with_context(|| format!("cannot render glyph of {char:?}"))?;
+        .with_context(|| format!("cannot render glyph {}", shaped.id))?;
       let bitmap = glyph.bitmap();
       // a glyph without area in either direction has no buffer and no pitch
       if bitmap.rows() > 0 && bitmap.width() > 0 {
         ensure!(
           matches!(bitmap.pixel_mode()?, PixelMode::Lcd),
-          "glyph of {char:?} is not an outline"
+          "glyph {} is not an outline",
+          shaped.id
         );
-        let left = pen + glyph.bitmap_left();
-        let baseline = top + self.ascent;
+        let left = pen + self.pixels(shaped.offset.0) + glyph.bitmap_left();
+        let baseline = top + self.ascent - self.pixels(shaped.offset.1);
         darken(rgb, width, left, baseline - glyph.bitmap_top(), &bitmap)?;
       }
       pen += advance;
