@@ -22,7 +22,8 @@ pub const FAMILY: &str = "Segoe UI";
 pub struct FontFile {
   /// Path of the font file.
   pub path: PathBuf,
-  /// Index of the face in the file.
+  /// Index of the face in the file as FreeType takes it, which may select a
+  /// named instance of a variable font.
   pub index: isize,
   /// Family of the font drawn with, when Segoe UI is not installed.
   pub substitute: Option<String>,

@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShaperFont, Tag, unicode};
 use unicode_bidi::{BidiInfo, Level};
 
@@ -42,16 +42,29 @@ pub struct Shaper {
 }
 
 impl Shaper {
-  /// Reads font `index` from the bytes of a font file.
+  /// Reads font `index` from the bytes of a font file, where `index` is a
+  /// FreeType face index that may select a named instance.
   ///
   /// # Errors
   ///
-  /// Fails when the bytes hold no such font.
+  /// Fails when the bytes hold no such font or the font no such instance.
   pub fn new(bytes: Arc<Vec<u8>>, index: isize) -> Result<Shaper> {
+    let (face, instance) = split_index(index)?;
     let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = bytes;
-    let font = harfrust::Font::new(bytes, u32::try_from(index)?)
-      .with_context(|| format!("file holds no font numbered {index}"))?;
-    Ok(Shaper { font })
+    let font = harfrust::Font::new(bytes, face)
+      .with_context(|| format!("file holds no font numbered {face}"))?;
+    let Some(instance) = instance else {
+      return Ok(Shaper { font });
+    };
+    // read-fonts falls back to the default instance for an index it lacks,
+    // which would measure another instance than FreeType draws
+    ensure!(
+      instance < font.named_instances().len(),
+      "font {face} has no named instance numbered {instance}"
+    );
+    Ok(Shaper {
+      font: font.instance_builder().named_instance(instance).build(),
+    })
   }
 
   /// Font units in one em.
@@ -192,6 +205,17 @@ pub fn is_rtl(title: &str, body: &str) -> bool {
     .is_some_and(|direction| direction == unicode_bidi::Direction::Rtl)
 }
 
+/// Splits a FreeType face index into the font's number in its file and the
+/// named instance it selects, counted from 0 as in the `fvar` table.
+///
+/// FreeType and fontconfig keep the font in the low 16 bits and the instance
+/// plus one above them, with 0 there for the default instance.
+fn split_index(index: isize) -> Result<(u32, Option<u32>)> {
+  let index =
+    u32::try_from(index).with_context(|| format!("font index {index} is negative or too large"))?;
+  Ok((index & 0xFFFF, (index >> 16).checked_sub(1)))
+}
+
 /// Whether GDI draws `script` without OpenType layout.
 fn is_plain(script: Script) -> bool {
   [
@@ -246,6 +270,14 @@ mod tests {
     assert!(is_rtl("1\nעבור", "Go"));
     assert!(is_rtl("\nעבור", ""));
     assert!(!is_rtl("", ""));
+  }
+
+  #[test]
+  fn an_index_holds_the_font_and_its_named_instance() {
+    assert_eq!(split_index(1).ok(), Some((1, None)));
+    // fontconfig's index of Noto Sans CJK JP Regular in NotoSansCJK-VF.otf.ttc
+    assert_eq!(split_index(262_144).ok(), Some((0, Some(3))));
+    assert_eq!(split_index(327_681).ok(), Some((1, Some(4))));
   }
 
   #[test]

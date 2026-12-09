@@ -24,7 +24,8 @@ pub struct Spec {
   pub body: String,
   /// Font file of both lines.
   pub font_path: PathBuf,
-  /// Index of the face in the font file.
+  /// Index of the face in the font file as FreeType takes it, which may
+  /// select a named instance of a variable font.
   pub font_index: isize,
 }
 
