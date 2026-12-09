@@ -5,7 +5,7 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::thread;
@@ -102,10 +102,8 @@ pub fn watch(sender: Sender<Option<String>>) -> Result<()> {
 fn follow(events: BufReader<UnixStream>, sender: &Sender<Option<String>>) -> Result<()> {
   let mut problem = Problem::default();
   // no timeout: events come whenever something happens
-  for line in events.lines() {
-    if !is_reload(&line.context("cannot read Hyprland's events")?) {
-      continue;
-    }
+  for reload in reloads(events) {
+    reload.context("cannot read Hyprland's events")?;
     let asked = default_monitor();
     let message = asked.as_ref().err().map(|error| format!("{error:#}"));
     if let Some(message) = problem.note(message) {
@@ -120,9 +118,16 @@ fn follow(events: BufReader<UnixStream>, sender: &Sender<Option<String>>) -> Res
   Ok(())
 }
 
-/// Whether an event line says the configuration was read again.
-fn is_reload(line: &str) -> bool {
-  line.starts_with(RELOADED)
+/// Yields once for each event in `events` that says the configuration was
+/// read again, and an error where `events` cannot be read.
+///
+/// Lines are read as bytes, since an event may carry a window title that is
+/// not UTF-8.
+fn reloads(events: impl BufRead) -> impl Iterator<Item = io::Result<()>> {
+  events.split(b'\n').filter_map(|line| match line {
+    Ok(line) => line.starts_with(RELOADED.as_bytes()).then_some(Ok(())),
+    Err(error) => Some(Err(error)),
+  })
 }
 
 /// The instance of Hyprland this session runs on, if it is one.
@@ -149,11 +154,20 @@ fn parse(reply: &str) -> Result<Option<String>> {
 mod tests {
   use super::*;
 
+  fn count(events: &[u8]) -> usize {
+    reloads(events).map(Result::unwrap).count()
+  }
+
   #[test]
   fn only_a_reload_event_asks_again() {
-    assert!(is_reload("configreloaded>>"));
-    assert!(!is_reload("monitoradded>>DP-2"));
-    assert!(!is_reload("activewindow>>kitty,configreloaded>>"));
+    assert_eq!(count(b"configreloaded>>\n"), 1);
+    assert_eq!(count(b"monitoradded>>DP-2\n"), 0);
+    assert_eq!(count(b"activewindow>>kitty,configreloaded>>\n"), 0);
+  }
+
+  #[test]
+  fn a_line_that_is_not_utf8_is_skipped() {
+    assert_eq!(count(b"windowtitle>>\xff\nconfigreloaded>>\n"), 1);
   }
 
   #[test]
