@@ -76,6 +76,10 @@ pub struct App {
   event_loop: LoopHandle<'static, App>,
   /// Whether a retry after a closed overlay is already on its way.
   retrying: bool,
+  /// Outputs whose overlay the compositor closed since the last retry.
+  closed: Vec<WlOutput>,
+  /// The closing last warned about, so that one a second is printed once.
+  closing: Problem,
 }
 
 impl App {
@@ -139,6 +143,8 @@ impl App {
       queue: handle.clone(),
       event_loop,
       retrying: false,
+      closed: Vec::new(),
+      closing: Problem::default(),
     })
   }
 
@@ -229,6 +235,22 @@ impl App {
           slot: Slot::default(),
           problem: Problem::default(),
         });
+      }
+    }
+  }
+
+  /// Warns about overlays the compositor closed on outputs that are still
+  /// there, which a rule of the compositor may do again every time.
+  fn warn_closed(&mut self) {
+    let connected = self.connected(None);
+    for output in std::mem::take(&mut self.closed) {
+      let Some((_, name)) = connected.iter().find(|(other, _)| *other == output) else {
+        continue;
+      };
+      let name = name.as_deref().unwrap_or("an output without a name");
+      let message = format!("the compositor closed the watermark on {name}, putting it back");
+      if let Some(message) = self.closing.note(Some(message)) {
+        eprintln!("activated: warning: {message}");
       }
     }
   }
@@ -340,9 +362,10 @@ fn screen_width(outputs: &OutputState, output: &WlOutput) -> Result<i32> {
 
 impl LayerShellHandler for App {
   fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-    self
-      .shown
-      .retain(|shown| !shown.overlay.is_root(layer.wl_surface()));
+    if let Some(index) = self.index_of(layer.wl_surface()) {
+      let shown = self.shown.remove(index);
+      self.closed.push(shown.overlay.output().clone());
+    }
     // the compositor closes the surface when its output goes away, and the
     // removal of that output selects where to show again. it may also close
     // it while the output stays, and then nothing else brings it back
@@ -353,6 +376,7 @@ impl LayerShellHandler for App {
       .event_loop
       .insert_source(Timer::from_duration(RETRY), |_, (), app| {
         app.retrying = false;
+        app.warn_closed();
         let queue = app.queue.clone();
         app.select(&queue, None);
         TimeoutAction::Drop
