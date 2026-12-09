@@ -4,6 +4,7 @@
 //! protocol of their own, and Hyprland has an option for the monitor a
 //! session starts on. Their handlers fill this state in.
 
+use cosmic_protocols::output_management::v1::client::zcosmic_output_head_v1::ZcosmicOutputHeadV1;
 use cosmic_protocols::output_management::v1::client::zcosmic_output_manager_v1::ZcosmicOutputManagerV1;
 
 use super::cosmic::Primary;
@@ -16,6 +17,8 @@ pub struct Sources {
   pub order: OutputOrder,
   /// Extends output heads with COSMIC's primary flag. Only on COSMIC.
   pub head_extender: Option<ZcosmicOutputManagerV1>,
+  /// The extension of each head, released with its head.
+  pub head_extensions: Vec<ZcosmicOutputHeadV1>,
   /// The output COSMIC marks primary.
   pub heads: Primary,
   /// Hyprland's default monitor, when the option is set.

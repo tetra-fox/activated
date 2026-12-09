@@ -16,7 +16,9 @@ use wayland_protocols_wlr::output_management::v1::client::zwlr_output_head_v1::{
 use wayland_protocols_wlr::output_management::v1::client::zwlr_output_manager_v1::{
   self, ZwlrOutputManagerV1,
 };
-use wayland_protocols_wlr::output_management::v1::client::zwlr_output_mode_v1::ZwlrOutputModeV1;
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_mode_v1::{
+  self, ZwlrOutputModeV1,
+};
 
 use super::app::App;
 
@@ -47,7 +49,8 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for App {
     match event {
       zwlr_output_manager_v1::Event::Head { head } => {
         if let Some(extender) = &app.sources.head_extender {
-          extender.get_head(&head, handle, head.id().protocol_id());
+          let extension = extender.get_head(&head, handle, head.id().protocol_id());
+          app.sources.head_extensions.push(extension);
         }
       }
       zwlr_output_manager_v1::Event::Done { .. } => {
@@ -78,7 +81,18 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for App {
     let id = head.id().protocol_id();
     match event {
       zwlr_output_head_v1::Event::Name { name } => app.sources.heads.name(id, name),
-      zwlr_output_head_v1::Event::Finished => app.sources.heads.removed(id),
+      zwlr_output_head_v1::Event::Finished => {
+        // the extension goes first, so that no event of it can mark a head
+        // that reuses the id
+        let extensions = &mut app.sources.head_extensions;
+        for extension in extensions.extract_if(.., |extension| extension.data() == Some(&id)) {
+          extension.release();
+        }
+        app.sources.heads.removed(id);
+        if head.version() >= zwlr_output_head_v1::REQ_RELEASE_SINCE {
+          head.release();
+        }
+      }
       // modes, position and the rest do not decide which output is primary
       _ => {}
     }
@@ -105,5 +119,22 @@ impl Dispatch<ZcosmicOutputHeadV1, u32> for App {
   }
 }
 
+impl Dispatch<ZwlrOutputModeV1, ()> for App {
+  fn event(
+    _: &mut App,
+    mode: &ZwlrOutputModeV1,
+    event: zwlr_output_mode_v1::Event,
+    (): &(),
+    _: &Connection,
+    _: &QueueHandle<App>,
+  ) {
+    // the size and rate of a mode do not decide which output is primary
+    if let zwlr_output_mode_v1::Event::Finished = event
+      && mode.version() >= zwlr_output_mode_v1::REQ_RELEASE_SINCE
+    {
+      mode.release();
+    }
+  }
+}
+
 delegate_noop!(App: ZcosmicOutputManagerV1);
-delegate_noop!(App: ignore ZwlrOutputModeV1);
