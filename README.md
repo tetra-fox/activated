@@ -2,6 +2,8 @@
 
 Activate daemon for Wayland compositors. And macOS too I guess
 
+![The "Activate Windows" watermark on a KDE Plasma desktop](assets/screenshot.png)
+
 `activated` draws the "Activate Windows" watermark in the bottom right corner of your screen above every window as accurately as possible. The measurements (font size, positioning, colors, etc.) come straight from `CImmersiveWatermark` inside of explorer.exe (as of Windows 11 24H2, build 26100.10068).
 
 ## Requirements
@@ -31,6 +33,7 @@ activated --title "Activate Linux" --body "Go to Settings to activate Linux."
 | `--title <TEXT>`         | First line. Default: `Activate Windows`                                                                                                             |
 | `--body <TEXT>`          | Second line. Default: `Go to Settings to activate Windows.`                                                                                         |
 | `--font <PATH>`          | Font file. Default: the Segoe UI family from fontconfig (or the fallback system sans-serif)                                                         |
+| `--font-index <N>` | Which font to use from a file that holds several, such as a `.ttc`. Default: `0` |
 | `--output <NAMES>`       | Outputs to display on, such as `DP-1,HDMI-A-1`, or `all`                                                                                            |
 | `--high-contrast <MODE>` | Fully opaque, as in Windows high contrast mode: `off`, `on` or `auto`. Default: `auto`, which follows the system's contrast setting, where possible |
 
@@ -73,6 +76,7 @@ The module runs `activated` as a user service: a systemd unit on Linux, a launch
 | `title`        | First line                  |
 | `body`         | Second line                 |
 | `font`         | Font file                   |
+| `fontIndex` | Font number inside a `.ttc` |
 | `output`       | Output names                |
 | `highContrast` | `"off"`, `"on"` or `"auto"` |
 

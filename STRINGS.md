@@ -46,6 +46,7 @@ activated --title "Windows aktivieren" --body "Wechseln Sie zu den Einstellungen
 | Ukrainian                | `uk-UA`      | `Активація Windows`          | `Перейдіть до розділу "Настройки", щоб активувати Windows.`    | Segoe UI              |
 
 - Chinese, Japanese, Korean and Thai are drawn in their own fonts on Windows. `--font` takes the
-  matching font file, since Segoe UI has no glyphs for them
-- Arabic and Hebrew run right to left and Arabic and Thai join their letters. `activated` places
-  one glyph after another from the left, so these four do not come out as on Windows
+  matching font file, since Segoe UI has no glyphs for them. The "UI" fonts are the second font
+  in their `.ttc` files, which `--font-index 1` selects
+- Arabic and Hebrew run right to left, so the watermark moves to the bottom left corner with
+  its lines right-aligned, as on Windows
