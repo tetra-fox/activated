@@ -31,11 +31,12 @@ use wayland_protocols_plasma::output_order::v1::client::kde_output_order_v1::Kde
 use wayland_protocols_wlr::output_management::v1::client::zwlr_output_manager_v1::ZwlrOutputManagerV1;
 
 use super::overlay::{self, Overlay, Parts};
-use super::scale::Scale;
+use super::scale;
 use super::sources::Sources;
 use crate::output::{self, Problem, Wanted};
 use crate::render::{Renderer, Slot, Spec, Target};
 use crate::watermark::position::Work;
+use crate::watermark::units::Scale;
 
 /// How long to wait before an overlay that the compositor closed is put back.
 /// A compositor that keeps closing it gets one attempt per pause.
@@ -268,7 +269,7 @@ impl App {
       .outputs
       .info(output)
       .map_or(1, |info| info.scale_factor);
-    let scale = Scale::from_factor(factor)
+    let scale = scale::from_factor(factor)
       .with_context(|| format!("compositor sent a scale factor of {factor}"))?;
     let surface = self.compositor.create_surface(handle);
     let layer = self.layer_shell.create_layer_surface(
@@ -323,7 +324,7 @@ impl App {
       return Ok(());
     };
     let target = Target {
-      scale_120: overlay.scale().as_120ths(),
+      scale: overlay.scale(),
       width: screen_width(&self.outputs, overlay.output())?,
       // layer shell tells the size of the work area and not where it starts
       work: Work {
@@ -422,7 +423,7 @@ impl CompositorHandler for App {
       return;
     }
     self.update(index, |overlay| {
-      let scale = Scale::from_factor(factor)
+      let scale = scale::from_factor(factor)
         .with_context(|| format!("compositor sent a scale factor of {factor}"))?;
       overlay.set_scale(scale);
       Ok(())

@@ -1,66 +1,50 @@
-//! Display scale, and placement of physical pixels on Wayland's logical grid.
+//! Placement of physical pixels on Wayland's logical grid.
+
+use crate::watermark::units::Scale;
 
 /// Denominator of a scale, as `wp_fractional_scale_v1` sends it.
-const DENOMINATOR: i64 = 120;
+const DENOMINATOR: i64 = Scale::DENOMINATOR as i64;
 
-/// A display scale in 120ths: 120 is 100%, 180 is 150%.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Scale(u32);
+/// Returns the scale for a whole factor, as `wl_output` sends it, or `None`
+/// when it is not positive or does not fit.
+pub fn from_factor(factor: i32) -> Option<Scale> {
+  Scale::from_factor(f64::from(factor))
+}
 
-impl Scale {
-  /// Returns the scale for a numerator in 120ths, or `None` when it is zero.
-  pub fn from_120ths(numerator: u32) -> Option<Scale> {
-    (numerator > 0).then_some(Scale(numerator))
-  }
+fn numerator(scale: Scale) -> i64 {
+  i64::from(scale.as_120ths())
+}
 
-  /// Returns the scale for a whole factor, or `None` when it is not positive
-  /// or its numerator does not fit.
-  pub fn from_factor(factor: i32) -> Option<Scale> {
-    let numerator = i64::from(factor).checked_mul(DENOMINATOR)?;
-    u32::try_from(numerator).ok().and_then(Scale::from_120ths)
-  }
+/// Converts a logical length to physical pixels, rounding half up. Returns
+/// `None` when the result does not fit.
+pub fn to_physical(scale: Scale, logical: i32) -> Option<i32> {
+  let physical = (i64::from(logical) * numerator(scale) + DENOMINATOR / 2).div_euclid(DENOMINATOR);
+  i32::try_from(physical).ok()
+}
 
-  /// The numerator in 120ths.
-  pub fn as_120ths(self) -> u32 {
-    self.0
-  }
+/// Logical distance between neighbouring positions that fall on a whole physical pixel.
+fn step(scale: Scale) -> i64 {
+  DENOMINATOR / gcd(numerator(scale), DENOMINATOR)
+}
 
-  fn numerator(self) -> i64 {
-    i64::from(self.0)
-  }
+// the snap functions take values that came from an i32 and a numerator that
+// fits an i32, so every product stays far inside an i64
 
-  /// Converts a logical length to physical pixels, rounding half up. Returns
-  /// `None` when the result does not fit.
-  pub fn to_physical(self, logical: i32) -> Option<i32> {
-    let physical =
-      (i64::from(logical) * self.numerator() + DENOMINATOR / 2).div_euclid(DENOMINATOR);
-    i32::try_from(physical).ok()
-  }
+/// Returns the last logical position at or before `physical` that falls on a
+/// whole physical pixel, and that pixel.
+fn snap_down(scale: Scale, physical: i64) -> (i64, i64) {
+  let logical = (physical * DENOMINATOR).div_euclid(numerator(scale));
+  let logical = logical - logical.rem_euclid(step(scale));
+  (logical, logical * numerator(scale) / DENOMINATOR)
+}
 
-  /// Logical distance between neighbouring positions that fall on a whole physical pixel.
-  fn step(self) -> i64 {
-    DENOMINATOR / gcd(self.numerator(), DENOMINATOR)
-  }
-
-  // the snap functions take values that came from an i32 and a numerator from
-  // a u32, so every product stays far inside an i64
-
-  /// Returns the last logical position at or before `physical` that falls on a
-  /// whole physical pixel, and that pixel.
-  fn snap_down(self, physical: i64) -> (i64, i64) {
-    let logical = (physical * DENOMINATOR).div_euclid(self.numerator());
-    let logical = logical - logical.rem_euclid(self.step());
-    (logical, logical * self.numerator() / DENOMINATOR)
-  }
-
-  /// Returns the first logical position at or after `physical` that falls on a
-  /// whole physical pixel, and that pixel.
-  fn snap_up(self, physical: i64) -> (i64, i64) {
-    let step = self.step();
-    let logical = (physical * DENOMINATOR + self.numerator() - 1).div_euclid(self.numerator());
-    let logical = logical + (step - logical.rem_euclid(step)) % step;
-    (logical, logical * self.numerator() / DENOMINATOR)
-  }
+/// Returns the first logical position at or after `physical` that falls on a
+/// whole physical pixel, and that pixel.
+fn snap_up(scale: Scale, physical: i64) -> (i64, i64) {
+  let step = step(scale);
+  let logical = (physical * DENOMINATOR + numerator(scale) - 1).div_euclid(numerator(scale));
+  let logical = logical + (step - logical.rem_euclid(step)) % step;
+  (logical, logical * numerator(scale) / DENOMINATOR)
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -90,9 +74,9 @@ pub struct Placement {
 /// Returns `None` when a coordinate of the result does not fit in an `i32`.
 pub fn place(scale: Scale, origin: (i32, i32), size: (i32, i32)) -> Option<Placement> {
   let along = |origin: i32, size: i32| {
-    let (position, start) = scale.snap_down(i64::from(origin));
+    let (position, start) = snap_down(scale, i64::from(origin));
     let inset = i64::from(origin) - start;
-    let (extent, buffer) = scale.snap_up(inset + i64::from(size));
+    let (extent, buffer) = snap_up(scale, inset + i64::from(size));
     let fit = |value: i64| i32::try_from(value).ok();
     Some((fit(position)?, fit(extent)?, fit(buffer)?, fit(inset)?))
   };
@@ -185,23 +169,22 @@ mod tests {
 
   #[test]
   fn logical_lengths_round_to_physical() {
-    assert_eq!(scale(180).to_physical(2560), Some(3840));
+    assert_eq!(to_physical(scale(180), 2560), Some(3840));
     // 1.25 * 2 = 2.5
-    assert_eq!(scale(150).to_physical(2), Some(3));
+    assert_eq!(to_physical(scale(150), 2), Some(3));
   }
 
   #[test]
   fn results_past_i32_are_rejected() {
-    assert_eq!(scale(240).to_physical(i32::MAX), None);
-    assert_eq!(scale(u32::MAX).to_physical(1920), None);
+    assert_eq!(to_physical(scale(240), i32::MAX), None);
+    assert_eq!(to_physical(scale(i32::MAX.unsigned_abs()), 1920), None);
     // a physical pixel is 120 logical units at a scale of 1/120
     assert_eq!(place(scale(1), (i32::MAX, 0), (1, 1)), None);
-    assert_eq!(Scale::from_factor(i32::MAX), None);
+    assert_eq!(from_factor(i32::MAX), None);
   }
 
   #[test]
   fn rejects_a_zero_scale() {
-    assert_eq!(Scale::from_120ths(0), None);
-    assert_eq!(Scale::from_factor(0), None);
+    assert_eq!(from_factor(0), None);
   }
 }

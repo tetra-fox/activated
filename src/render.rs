@@ -11,6 +11,7 @@ use crate::text::Font;
 use crate::watermark::blend::{Bitmap, RGB_BYTES_PER_PIXEL};
 use crate::watermark::layout::{self, Block};
 use crate::watermark::position::{self, Work};
+use crate::watermark::units::Scale;
 use crate::watermark::{
   BODY_POINTS, OPACITY, OPACITY_HIGH_CONTRAST, TITLE_POINTS, WRAP_DIVISOR, units,
 };
@@ -32,8 +33,8 @@ pub struct Spec {
 /// The screen a watermark is fitted to, in the terms Windows measures it in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
-  /// Scale of the screen in 120ths: 120 is 100%, 180 is 150%.
-  pub scale_120: u32,
+  /// Scale of the screen.
+  pub scale: Scale,
   /// Width of the screen in physical pixels.
   pub width: i32,
   /// The part of the screen that panels leave free.
@@ -107,7 +108,7 @@ impl Renderer {
     let shaper = Shaper::new(Arc::clone(&font), spec.font_index).with_context(unusable)?;
     // opened once here, so a file FreeType cannot use is an error at startup
     // and not at the first frame
-    let title = units::pixel_height(TITLE_POINTS, units::BASE_DPI);
+    let title = units::pixel_height(TITLE_POINTS, units::dpi(Scale::ONE));
     Font::open(
       &library,
       &font,
@@ -141,7 +142,7 @@ impl Renderer {
   ///
   /// Fails when the font cannot be opened or a glyph cannot be drawn.
   pub fn frame<'a>(&self, slot: &'a mut Slot, target: &Target) -> Result<Frame<'a>> {
-    let dpi = units::dpi(target.scale_120)?;
+    let dpi = units::dpi(target.scale);
     let bitmap = self.bitmap(slot, dpi, target.width)?;
     let size = (
       i32::try_from(bitmap.width())?,

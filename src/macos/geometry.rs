@@ -4,11 +4,12 @@
 //! with y up. The watermark is placed in physical pixels from the top-left
 //! corner of its own screen with y down, as on Windows.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::render::Target;
 use crate::watermark::position::Work;
+use crate::watermark::units::Scale;
 
 /// A screen as AppKit describes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,22 +40,16 @@ impl Screen {
   /// pixels does not fit in an `i32`.
   pub fn target(&self) -> Result<Target> {
     Ok(Target {
-      scale_120: self.scale_120()?,
+      scale: self.scale()?,
       width: self.width()?,
       work: self.work_edges()?,
     })
   }
 
-  /// Scale of the screen in 120ths, the unit Windows DPI is derived from.
-  fn scale_120(&self) -> Result<u32> {
-    let scale = (self.factor * 120.0).round();
-    ensure!(
-      scale >= 1.0 && scale <= f64::from(i32::MAX),
-      "screen has a scale factor of {}",
-      self.factor
-    );
-    // checked above to be a whole number in range
-    Ok(scale as u32)
+  /// Scale of the screen, the one Windows DPI is derived from.
+  fn scale(&self) -> Result<Scale> {
+    Scale::from_factor(self.factor)
+      .with_context(|| format!("screen has a scale factor of {}", self.factor))
   }
 
   /// Width of the screen in physical pixels.
@@ -172,6 +167,6 @@ mod tests {
       factor: 0.0,
       ..screen(rect(0.0, 0.0, 1.0, 1.0))
     };
-    assert!(screen.scale_120().is_err());
+    assert!(screen.scale().is_err());
   }
 }

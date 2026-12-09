@@ -21,9 +21,10 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
-use super::scale::{self, Scale};
+use super::scale;
 use crate::render::Frame;
 use crate::watermark::blend::{BYTES_PER_PIXEL, Bitmap};
+use crate::watermark::units::Scale;
 
 /// The Wayland objects of one overlay, created by the caller.
 pub struct Parts {
@@ -141,10 +142,8 @@ impl Overlay {
     let Some(logical) = self.work else {
       return Ok(None);
     };
-    let physical = self
-      .scale
-      .to_physical(logical.0)
-      .zip(self.scale.to_physical(logical.1));
+    let physical =
+      scale::to_physical(self.scale, logical.0).zip(scale::to_physical(self.scale, logical.1));
     let physical = physical.with_context(|| {
       let scale = self.scale.as_120ths();
       format!(
