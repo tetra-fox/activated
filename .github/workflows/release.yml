@@ -25,16 +25,9 @@ jobs:
       features: bundled-freetype
       apt-packages: libfontconfig1-dev zlib1g-dev pkg-config
 
-  # a tag on a commit that dependabot merged has no ci run that pushed its package
-  package:
-    if: github.event_name == 'push'
-    uses: tetra-fox/ci/.github/workflows/nix-package.yml@main
-    secrets:
-      cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-
   release:
     if: github.event_name == 'push'
-    needs: [check, binaries, package]
+    needs: [check, binaries]
     uses: tetra-fox/ci/.github/workflows/draft-release.yml@main
     permissions:
       contents: write
