@@ -1,9 +1,9 @@
 //! Finds the font file the watermark is drawn with.
 
 // each platform has one module that looks fonts up in its font system
-#[cfg(target_os = "linux")]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod fontconfig;
-#[cfg(target_os = "linux")]
+#[cfg(all(unix, not(target_os = "macos")))]
 use fontconfig as system;
 #[cfg(target_os = "macos")]
 mod coretext;

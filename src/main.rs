@@ -9,9 +9,9 @@ mod watermark;
 
 // each platform has one backend, a module with a `run` that shows a `Spec`
 // until the session ends
-#[cfg(target_os = "linux")]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod wayland;
-#[cfg(target_os = "linux")]
+#[cfg(all(unix, not(target_os = "macos")))]
 use wayland as backend;
 
 #[cfg(target_os = "macos")]
@@ -19,7 +19,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as backend;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(unix))]
 compile_error!("activated has no backend for this platform");
 
 use std::path::PathBuf;

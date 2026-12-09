@@ -48,9 +48,12 @@ impl Block {
 /// Panics if `advances` is shorter than the number of chars in `text`.
 pub fn wrap(text: &str, advances: &[i32], row_height: i32, max_width: i32) -> Block {
   let mut rows = Vec::new();
+  if text.is_empty() {
+    return Block { rows, row_height };
+  }
   let mut rest = text;
   let mut advances = advances;
-  while !text.is_empty() {
+  loop {
     let offset = text.len() - rest.len();
     let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
     let (paragraph, tail) = rest.split_at(end);
