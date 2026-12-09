@@ -12,6 +12,10 @@ freetype-rs = "0.38"
 harfrust = "0.16"
 unicode-bidi = "0.3"
 
+[features]
+# builds freetype into the binary, for a release that runs where none is installed
+bundled-freetype = ["freetype-rs/bundled"]
+
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 cosmic-protocols = { version = "0.2", default-features = false, features = ["client"] }
 fontconfig = "0.11"
