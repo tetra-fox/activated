@@ -46,7 +46,8 @@ fn main() -> ExitCode {
     let spec = Spec {
       title: args.title,
       body: args.body,
-      font,
+      font_path: font.path,
+      font_index: font.index,
     };
     wayland::run(spec, args.output)
   };

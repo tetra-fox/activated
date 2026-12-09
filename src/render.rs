@@ -1,9 +1,10 @@
 //! Renders the watermark bitmap the way Windows does, for any compositor backend.
 
+use std::path::PathBuf;
+
 use anyhow::{Context, Result};
 use freetype::Library;
 
-use crate::font::FontFile;
 use crate::text::Font;
 use crate::watermark::blend::{Bitmap, RGB_BYTES_PER_PIXEL};
 use crate::watermark::layout::{self, Block};
@@ -16,8 +17,10 @@ pub struct Spec {
   pub title: String,
   /// Second line.
   pub body: String,
-  /// Font of both lines.
-  pub font: FontFile,
+  /// Font file of both lines.
+  pub font_path: PathBuf,
+  /// Index of the face in the font file.
+  pub font_index: isize,
 }
 
 /// A text measured and wrapped in its font.
@@ -37,7 +40,7 @@ pub fn render(spec: &Spec, dpi: i32, screen_width: i32) -> Result<Bitmap> {
   let max_width = screen_width / WRAP_DIVISOR;
   let measure = |text, points| -> Result<Paragraph> {
     let height = units::pixel_height(points, dpi);
-    let font = Font::open(&library, &spec.font.path, spec.font.index, height)?;
+    let font = Font::open(&library, &spec.font_path, spec.font_index, height)?;
     let block = layout::wrap(text, &font.advances(text)?, font.row_height(), max_width);
     Ok(Paragraph { text, font, block })
   };
