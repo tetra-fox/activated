@@ -27,10 +27,10 @@ impl Dispatch<KdeOutputOrderV1, ()> for App {
     event: kde_output_order_v1::Event,
     (): &(),
     _: &Connection,
-    handle: &QueueHandle<App>,
+    _: &QueueHandle<App>,
   ) {
     if app.sources.order.handle(event) {
-      app.select(handle, None);
+      app.select(None);
     }
   }
 }
@@ -53,7 +53,7 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for App {
       zwlr_output_manager_v1::Event::Done { .. } => {
         let changed = app.sources.heads.done();
         if changed {
-          app.select(handle, None);
+          app.select(None);
         }
       }
       // finished ends the manager, which leaves the last primary in place

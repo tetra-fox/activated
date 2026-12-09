@@ -150,9 +150,9 @@ impl App {
   }
 
   /// Creates the overlays once the compositor's initial state is known.
-  pub fn start(&mut self, handle: &QueueHandle<App>) {
+  pub fn start(&mut self) {
     self.started = true;
-    self.select(handle, None);
+    self.select(None);
     let outputs = self.connected(None);
     let names: Vec<Option<&str>> = outputs.iter().map(|(_, name)| name.as_deref()).collect();
     output::warn_missing(&names, &self.wanted);
@@ -185,8 +185,7 @@ impl App {
   pub fn set_default_monitor(&mut self, name: Option<String>) {
     if self.sources.default_monitor != name {
       self.sources.default_monitor = name;
-      let queue = self.queue.clone();
-      self.select(&queue, None);
+      self.select(None);
     }
   }
 
@@ -202,7 +201,7 @@ impl App {
   /// Puts an overlay on every output the watermark belongs on and on no other.
   ///
   /// `removed` is an output that is going away.
-  pub(super) fn select(&mut self, handle: &QueueHandle<App>, removed: Option<&WlOutput>) {
+  pub(super) fn select(&mut self, removed: Option<&WlOutput>) {
     if !self.started {
       return;
     }
@@ -227,7 +226,7 @@ impl App {
         continue;
       }
       // an output that cannot take an overlay is left out. the others keep theirs
-      let created = self.create_overlay(handle, output);
+      let created = self.create_overlay(output);
       let name = name_of(&self.outputs, output);
       self.creation.report(&name, &created);
       if let Ok(overlay) = created {
@@ -264,30 +263,32 @@ impl App {
       .position(|shown| shown.overlay.is_root(surface))
   }
 
-  fn create_overlay(&self, handle: &QueueHandle<App>, output: &WlOutput) -> Result<Overlay> {
+  fn create_overlay(&self, output: &WlOutput) -> Result<Overlay> {
     let factor = self
       .outputs
       .info(output)
       .map_or(1, |info| info.scale_factor);
     let scale = scale::from_factor(factor)
       .with_context(|| format!("compositor sent a scale factor of {factor}"))?;
-    let surface = self.compositor.create_surface(handle);
+    let surface = self.compositor.create_surface(&self.queue);
     let layer = self.layer_shell.create_layer_surface(
-      handle,
+      &self.queue,
       surface,
       Layer::Overlay,
       Some(NAMESPACE),
       Some(output),
     );
     let root = layer.wl_surface();
-    let (subsurface, child) = self.subcompositor.create_subsurface(root.clone(), handle);
+    let (subsurface, child) = self
+      .subcompositor
+      .create_subsurface(root.clone(), &self.queue);
     let parts = Parts {
-      root_viewport: self.viewporter.get_viewport(root, handle, ()),
-      child_viewport: self.viewporter.get_viewport(&child, handle, ()),
+      root_viewport: self.viewporter.get_viewport(root, &self.queue, ()),
+      child_viewport: self.viewporter.get_viewport(&child, &self.queue, ()),
       fractional: self
         .fractional
         .as_ref()
-        .map(|manager| manager.get_fractional_scale(root, handle, ())),
+        .map(|manager| manager.get_fractional_scale(root, &self.queue, ())),
       subsurface,
       child,
       output: output.clone(),
@@ -378,8 +379,7 @@ impl LayerShellHandler for App {
       .insert_source(Timer::from_duration(RETRY), |_, (), app| {
         app.retrying = false;
         app.warn_closed();
-        let queue = app.queue.clone();
-        app.select(&queue, None);
+        app.select(None);
         TimeoutAction::Drop
       });
     match retry {
@@ -451,12 +451,12 @@ impl OutputHandler for App {
     &mut self.outputs
   }
 
-  fn new_output(&mut self, _: &Connection, handle: &QueueHandle<Self>, _: WlOutput) {
-    self.select(handle, None);
+  fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {
+    self.select(None);
   }
 
-  fn update_output(&mut self, _: &Connection, handle: &QueueHandle<Self>, output: WlOutput) {
-    self.select(handle, None);
+  fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
+    self.select(None);
     // a new mode or rotation changes the width the text wraps at
     if let Some(index) = self
       .shown
@@ -467,8 +467,8 @@ impl OutputHandler for App {
     }
   }
 
-  fn output_destroyed(&mut self, _: &Connection, handle: &QueueHandle<Self>, output: WlOutput) {
-    self.select(handle, Some(&output));
+  fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
+    self.select(Some(&output));
   }
 }
 

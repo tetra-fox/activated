@@ -79,7 +79,7 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
       eprintln!("activated: warning: cannot ask Hyprland for its default monitor: {error:#}");
     }
   }
-  app.start(&handle);
+  app.start();
 
   WaylandSource::new(connection, queue)
     .insert(sources.clone())
