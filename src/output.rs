@@ -16,12 +16,14 @@ pub enum Wanted {
 
 impl Wanted {
   /// Reads the names given on the command line. None is the primary output,
-  /// and the single name `all` is every output.
+  /// and `all` among them is every output.
   pub fn from_names(names: Vec<String>) -> Wanted {
-    match names.as_slice() {
-      [] => Wanted::Primary,
-      [name] if name == ALL => Wanted::All,
-      _ => Wanted::Named(names),
+    if names.is_empty() {
+      Wanted::Primary
+    } else if names.iter().any(|name| name == ALL) {
+      Wanted::All
+    } else {
+      Wanted::Named(names)
     }
   }
 }
@@ -113,6 +115,7 @@ mod tests {
   fn no_name_is_the_primary_and_all_is_every_output() {
     assert_eq!(named(&[]), Wanted::Primary);
     assert_eq!(named(&["all"]), Wanted::All);
+    assert_eq!(named(&["DP-1", "all"]), Wanted::All);
     assert_eq!(named(&["DP-1"]), Wanted::Named(strings(&["DP-1"])));
   }
 
