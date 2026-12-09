@@ -24,7 +24,7 @@
         buildInputs = deps pkgs;
         meta = {
           inherit (cargoToml.package) description;
-          license = pkgs.lib.licenses.agpl3Plus;
+          license = pkgs.lib.licenses.gpl3Plus;
           mainProgram = "activated";
           platforms = pkgs.lib.platforms.linux;
         };

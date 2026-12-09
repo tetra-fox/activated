@@ -2,7 +2,7 @@
 name = "activated"
 version = "0.1.0"
 description = "The \"Activate Windows\" watermark as a Wayland overlay"
-license = "AGPL-3.0-or-later"
+license = "GPL-3.0-or-later"
 edition = "2024"
 
 [dependencies]
