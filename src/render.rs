@@ -1,0 +1,76 @@
+//! Renders the watermark bitmap the way Windows does, for any compositor backend.
+
+use anyhow::{Context, Result};
+use freetype::Library;
+
+use crate::font::FontFile;
+use crate::text::Font;
+use crate::watermark::blend::{Bitmap, RGB_BYTES_PER_PIXEL};
+use crate::watermark::layout::{self, Block};
+use crate::watermark::{BODY_POINTS, TITLE_POINTS, WRAP_DIVISOR, units};
+
+/// What to draw.
+#[derive(Debug, Clone)]
+pub struct Spec {
+  /// First line.
+  pub title: String,
+  /// Second line.
+  pub body: String,
+  /// Font of both lines.
+  pub font: FontFile,
+}
+
+/// A text measured and wrapped in its font.
+struct Paragraph<'a> {
+  text: &'a str,
+  font: Font,
+  block: Block,
+}
+
+/// Renders `spec` for a screen `screen_width` physical pixels wide at `dpi`.
+///
+/// # Errors
+///
+/// Fails when the font cannot be opened or a glyph cannot be drawn.
+pub fn render(spec: &Spec, dpi: i32, screen_width: i32) -> Result<Bitmap> {
+  let library = Library::init().context("freetype failed to start")?;
+  let max_width = screen_width / WRAP_DIVISOR;
+  let measure = |text, points| -> Result<Paragraph> {
+    let height = units::pixel_height(points, dpi);
+    let font = Font::open(&library, &spec.font.path, spec.font.index, height)?;
+    let block = layout::wrap(text, &font.advances(text)?, font.row_height(), max_width);
+    Ok(Paragraph { text, font, block })
+  };
+  let title = measure(&spec.title, TITLE_POINTS)?;
+  let body = measure(&spec.body, BODY_POINTS)?;
+
+  let stack = layout::stack(&title.block, &body.block);
+  let mut bitmap = Bitmap::new(
+    usize::try_from(stack.width)?,
+    usize::try_from(stack.height)?,
+  );
+  blend(&mut bitmap, &title, 0)?;
+  blend(&mut bitmap, &body, usize::try_from(stack.body_top)?)?;
+  bitmap.apply_opacity();
+  Ok(bitmap)
+}
+
+/// Draws a paragraph black on white, then blends it into `bitmap` from row `top`.
+fn blend(bitmap: &mut Bitmap, paragraph: &Paragraph, top: usize) -> Result<()> {
+  let block = &paragraph.block;
+  let width = usize::try_from(block.width())?;
+  if width == 0 {
+    return Ok(());
+  }
+  let height = usize::try_from(block.height())?;
+  let mut rgb = vec![u8::MAX; width * height * RGB_BYTES_PER_PIXEL];
+  let mut row_top = 0;
+  for row in &block.rows {
+    paragraph
+      .font
+      .draw(&paragraph.text[row.range.clone()], &mut rgb, width, row_top)?;
+    row_top += block.row_height;
+  }
+  bitmap.blend_text(0, top, &rgb, width);
+  Ok(())
+}
