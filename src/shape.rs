@@ -2,7 +2,7 @@
 //! the joining and stacking of letters, with HarfRust.
 
 use std::ops::Range;
-use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShaperFont, Tag, unicode};
@@ -42,16 +42,15 @@ pub struct Shaper {
 }
 
 impl Shaper {
-  /// Opens face `index` of the font file at `path`.
+  /// Reads font `index` from the bytes of a font file.
   ///
   /// # Errors
   ///
-  /// Fails when the file cannot be read or holds no such font.
-  pub fn open(path: &Path, index: isize) -> Result<Shaper> {
-    let data =
-      std::fs::read(path).with_context(|| format!("cannot read font {}", path.display()))?;
-    let font = harfrust::Font::new(data, u32::try_from(index)?)
-      .with_context(|| format!("{} holds no font numbered {index}", path.display()))?;
+  /// Fails when the bytes hold no such font.
+  pub fn new(bytes: Arc<Vec<u8>>, index: isize) -> Result<Shaper> {
+    let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = bytes;
+    let font = harfrust::Font::new(bytes, u32::try_from(index)?)
+      .with_context(|| format!("file holds no font numbered {index}"))?;
     Ok(Shaper { font })
   }
 

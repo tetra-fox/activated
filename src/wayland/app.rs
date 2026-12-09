@@ -119,7 +119,7 @@ impl App {
       viewporter,
       fractional,
       pool,
-      renderer: Renderer::new(spec, high_contrast),
+      renderer: Renderer::new(spec, high_contrast)?,
       wanted,
       order: OutputOrder::default(),
       head_extender,

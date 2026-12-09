@@ -1,6 +1,7 @@
 //! Renders the watermark bitmap the way Windows does, for any backend.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use freetype::Library;
@@ -79,6 +80,10 @@ pub struct Slot(Option<Rendered>);
 /// Renders one spec for any screen.
 pub struct Renderer {
   spec: Spec,
+  library: Library,
+  /// The font file, read once so that it may go away afterwards.
+  font: Arc<Vec<u8>>,
+  shaper: Shaper,
   /// Whether to draw fully opaque, as Windows does in high contrast mode.
   high_contrast: bool,
   /// Whether the text runs right to left, which mirrors the watermark.
@@ -86,12 +91,38 @@ pub struct Renderer {
 }
 
 impl Renderer {
-  pub fn new(spec: Spec, high_contrast: bool) -> Renderer {
-    Renderer {
+  /// Reads the font of `spec`.
+  ///
+  /// # Errors
+  ///
+  /// Fails when the font file cannot be read or is not a usable font.
+  pub fn new(spec: Spec, high_contrast: bool) -> Result<Renderer> {
+    let path = &spec.font_path;
+    let font = std::fs::read(path)
+      .map(Arc::new)
+      .with_context(|| format!("cannot read font {}", path.display()))?;
+    let unusable = || format!("cannot use font {}", path.display());
+    let library = Library::init().context("freetype failed to start")?;
+    let shaper = Shaper::new(Arc::clone(&font), spec.font_index).with_context(unusable)?;
+    // opened once here, so a file FreeType cannot use is an error at startup
+    // and not at the first frame
+    let title = units::pixel_height(TITLE_POINTS, units::dpi(120));
+    Font::open(
+      &library,
+      &font,
+      spec.font_index,
+      title,
+      shaper.units_per_em(),
+    )
+    .with_context(unusable)?;
+    Ok(Renderer {
       rtl: shape::is_rtl(&spec.title, &spec.body),
       spec,
+      library,
+      font,
+      shaper,
       high_contrast,
-    }
+    })
   }
 
   /// Turns high contrast on or off. Returns whether that changed anything,
@@ -136,58 +167,50 @@ impl Renderer {
         dpi,
         screen_width,
         high_contrast: self.high_contrast,
-        bitmap: render(&self.spec, dpi, screen_width, self.high_contrast, self.rtl)?,
+        bitmap: self.render(dpi, screen_width)?,
       },
     };
     Ok(&slot.0.insert(rendered).bitmap)
   }
-}
 
-/// Renders `spec` for a screen `screen_width` physical pixels wide at `dpi`,
-/// mirrored for text that runs right to left when `rtl` is set.
-fn render(
-  spec: &Spec,
-  dpi: i32,
-  screen_width: i32,
-  high_contrast: bool,
-  rtl: bool,
-) -> Result<Bitmap> {
-  let library = Library::init().context("freetype failed to start")?;
-  let shaper = Shaper::open(&spec.font_path, spec.font_index)?;
-  let max_width = screen_width / WRAP_DIVISOR;
-  let measure = |text, points| -> Result<Paragraph> {
-    let font = Font::open(
-      &library,
-      &spec.font_path,
-      spec.font_index,
-      units::pixel_height(points, dpi),
-      shaper.units_per_em(),
-    )?;
-    let shaped = shaper.text(text, rtl);
-    let advances = shaped.advances(|glyph| font.advance(glyph))?;
-    let block = layout::wrap(text, &advances, font.row_height(), max_width);
-    Ok(Paragraph {
-      text: shaped,
-      font,
-      block,
-    })
-  };
-  let title = measure(&spec.title, TITLE_POINTS)?;
-  let body = measure(&spec.body, BODY_POINTS)?;
+  /// Renders for a screen `screen_width` physical pixels wide at `dpi`.
+  fn render(&self, dpi: i32, screen_width: i32) -> Result<Bitmap> {
+    let (spec, rtl) = (&self.spec, self.rtl);
+    let max_width = screen_width / WRAP_DIVISOR;
+    let measure = |text, points| -> Result<Paragraph> {
+      let font = Font::open(
+        &self.library,
+        &self.font,
+        spec.font_index,
+        units::pixel_height(points, dpi),
+        self.shaper.units_per_em(),
+      )?;
+      let shaped = self.shaper.text(text, rtl);
+      let advances = shaped.advances(|glyph| font.advance(glyph))?;
+      let block = layout::wrap(text, &advances, font.row_height(), max_width);
+      Ok(Paragraph {
+        text: shaped,
+        font,
+        block,
+      })
+    };
+    let title = measure(&spec.title, TITLE_POINTS)?;
+    let body = measure(&spec.body, BODY_POINTS)?;
 
-  let stack = layout::stack(&title.block, &body.block, rtl);
-  let mut bitmap = Bitmap::new(
-    usize::try_from(stack.width)?,
-    usize::try_from(stack.height)?,
-  );
-  blend(&mut bitmap, &title, (stack.title_left, 0), rtl)?;
-  blend(&mut bitmap, &body, (stack.body_left, stack.body_top), rtl)?;
-  bitmap.apply_opacity(if high_contrast {
-    OPACITY_HIGH_CONTRAST
-  } else {
-    OPACITY
-  });
-  Ok(bitmap)
+    let stack = layout::stack(&title.block, &body.block, rtl);
+    let mut bitmap = Bitmap::new(
+      usize::try_from(stack.width)?,
+      usize::try_from(stack.height)?,
+    );
+    blend(&mut bitmap, &title, (stack.title_left, 0), rtl)?;
+    blend(&mut bitmap, &body, (stack.body_left, stack.body_top), rtl)?;
+    bitmap.apply_opacity(if self.high_contrast {
+      OPACITY_HIGH_CONTRAST
+    } else {
+      OPACITY
+    });
+    Ok(bitmap)
+  }
 }
 
 /// Draws a paragraph black on white, then blends it into `bitmap` with its

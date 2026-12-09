@@ -1,6 +1,7 @@
 //! Text measuring and drawing with FreeType, set up to match GDI ClearType.
 
-use std::path::Path;
+use std::borrow::Borrow;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use freetype::bitmap::PixelMode;
@@ -12,9 +13,19 @@ use crate::shape::{Advance, Glyph};
 /// Subpixels per pixel in a FreeType LCD bitmap, and bytes per pixel drawn.
 const CHANNELS: usize = 3;
 
+/// The bytes of a font file, which the face reads its glyphs from.
+#[derive(Clone)]
+struct Bytes(Arc<Vec<u8>>);
+
+impl Borrow<[u8]> for Bytes {
+  fn borrow(&self) -> &[u8] {
+    &self.0
+  }
+}
+
 /// A face at one pixel size.
 pub struct Font {
-  face: Face,
+  face: Face<Bytes>,
   /// Pixels in one em.
   pixel_height: i32,
   /// Font units in one em.
@@ -24,25 +35,25 @@ pub struct Font {
 }
 
 impl Font {
-  /// Opens face `index` of the font file at `path` with an em of
+  /// Opens face `index` in the bytes of a font file with an em of
   /// `pixel_height` pixels, which is `units_per_em` font units.
   ///
   /// # Errors
   ///
-  /// Fails when the file is not a font FreeType can scale to that size.
+  /// Fails when the bytes are not a font FreeType can scale to that size.
   pub fn open(
     library: &Library,
-    path: &Path,
+    bytes: &Arc<Vec<u8>>,
     index: isize,
     pixel_height: i32,
     units_per_em: i32,
   ) -> Result<Font> {
     let face = library
-      .new_face(path, index)
-      .with_context(|| format!("cannot open font {}", path.display()))?;
+      .new_memory_face2(Bytes(Arc::clone(bytes)), index)
+      .with_context(|| format!("cannot open font {index} of the file"))?;
     face
       .set_pixel_sizes(0, u32::try_from(pixel_height)?)
-      .with_context(|| format!("cannot size font {} to {pixel_height} px", path.display()))?;
+      .with_context(|| format!("cannot size the font to {pixel_height} px"))?;
     let metrics = face.size_metrics().context("font has no size metrics")?;
     // 26.6 fixed point, already rounded to whole pixels for hinted TrueType
     let ascent = i32::try_from(metrics.ascender >> 6)?;

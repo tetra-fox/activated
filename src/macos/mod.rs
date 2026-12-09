@@ -194,7 +194,7 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
   application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
   let mut app = App {
-    renderer: Renderer::new(spec, high_contrast.unwrap_or_else(system_contrast)),
+    renderer: Renderer::new(spec, high_contrast.unwrap_or_else(system_contrast))?,
     wanted,
     shown: Vec::new(),
     failure: None,

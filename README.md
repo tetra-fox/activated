@@ -33,7 +33,7 @@ activated --title "Activate Linux" --body "Go to Settings to activate Linux."
 | `--title <TEXT>`         | First line. Default: `Activate Windows`                                                                                                             |
 | `--body <TEXT>`          | Second line. Default: `Go to Settings to activate Windows.`                                                                                         |
 | `--font <PATH>`          | Font file. Default: the Segoe UI family from fontconfig (or the fallback system sans-serif)                                                         |
-| `--font-index <N>` | Which font to use from a file that holds several, such as a `.ttc`. Default: `0` |
+| `--font-index <N>`       | Which font to use from a file that holds several, such as a `.ttc`. Default: `0`                                                                    |
 | `--output <NAMES>`       | Outputs to display on, such as `DP-1,HDMI-A-1`, or `all`                                                                                            |
 | `--high-contrast <MODE>` | Fully opaque, as in Windows high contrast mode: `off`, `on` or `auto`. Default: `auto`, which follows the system's contrast setting, where possible |
 
@@ -76,7 +76,7 @@ The module runs `activated` as a user service: a systemd unit on Linux, a launch
 | `title`        | First line                  |
 | `body`         | Second line                 |
 | `font`         | Font file                   |
-| `fontIndex` | Font number inside a `.ttc` |
+| `fontIndex`    | Font number inside a `.ttc` |
 | `output`       | Output names                |
 | `highContrast` | `"off"`, `"on"` or `"auto"` |
 
