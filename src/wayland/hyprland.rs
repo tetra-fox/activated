@@ -15,6 +15,8 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
+use crate::output::Problem;
+
 /// Socket that answers requests.
 const CONTROL: &str = ".socket.sock";
 
@@ -61,6 +63,9 @@ pub fn default_monitor() -> Result<Option<String>> {
 /// Starts a thread that sends the default monitor whenever Hyprland has read
 /// its configuration again. Does nothing when the session is not Hyprland.
 ///
+/// The event socket is connected before this returns, so a reload after a
+/// later call of [`default_monitor`] is not missed.
+///
 /// # Errors
 ///
 /// Fails when the thread cannot be started.
@@ -68,12 +73,19 @@ pub fn watch(sender: Sender<Option<String>>) -> Result<()> {
   let Some(signature) = signature() else {
     return Ok(());
   };
+  let events = match connect(&signature, EVENTS) {
+    Ok(events) => BufReader::new(events),
+    Err(error) => {
+      eprintln!("activated: warning: cannot follow Hyprland's default monitor: {error:#}");
+      return Ok(());
+    }
+  };
   // the thread is never joined. it ends with the process, with Hyprland, or
   // when the receiving side is gone
   thread::Builder::new()
     .name("hyprland".to_owned())
     .spawn(move || {
-      if let Err(error) = follow(&signature, &sender) {
+      if let Err(error) = follow(events, &sender) {
         eprintln!("activated: warning: no longer following Hyprland's default monitor: {error:#}");
       }
     })
@@ -81,11 +93,27 @@ pub fn watch(sender: Sender<Option<String>>) -> Result<()> {
   Ok(())
 }
 
-fn follow(signature: &OsString, sender: &Sender<Option<String>>) -> Result<()> {
+/// Sends the default monitor after every reload that `events` tells of.
+///
+/// # Errors
+///
+/// Fails when the event socket cannot be read, which ends the following. A
+/// query that fails is warned about and the next reload asks again.
+fn follow(events: BufReader<UnixStream>, sender: &Sender<Option<String>>) -> Result<()> {
+  let mut problem = Problem::default();
   // no timeout: events come whenever something happens
-  let events = BufReader::new(connect(signature, EVENTS)?);
   for line in events.lines() {
-    if is_reload(&line?) && sender.send(default_monitor()?).is_err() {
+    if !is_reload(&line.context("cannot read Hyprland's events")?) {
+      continue;
+    }
+    let asked = default_monitor();
+    let message = asked.as_ref().err().map(|error| format!("{error:#}"));
+    if let Some(message) = problem.note(message) {
+      eprintln!("activated: warning: cannot ask Hyprland for its default monitor: {message}");
+    }
+    if let Ok(name) = asked
+      && sender.send(name).is_err()
+    {
       break;
     }
   }

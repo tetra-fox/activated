@@ -58,6 +58,19 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
     // the primary output arrives one round later
     queue.roundtrip(&mut app)?;
   }
+  // the watcher listens before the first value is read, so no reload falls
+  // between the two
+  let (sender, receiver) = channel::channel();
+  sources
+    .insert_source(receiver, |event, (), app: &mut App| {
+      // the other event is the end of the thread, which leaves the last
+      // monitor in place
+      if let Event::Msg(name) = event {
+        app.set_default_monitor(name);
+      }
+    })
+    .map_err(|error| anyhow!("cannot watch Hyprland's default monitor: {error}"))?;
+  hyprland::watch(sender)?;
   // read before the overlays are made, so the watermark does not start on
   // one monitor and move to another
   match hyprland::default_monitor() {
@@ -71,17 +84,6 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
   WaylandSource::new(connection, queue)
     .insert(sources.clone())
     .map_err(|error| anyhow!("cannot watch the compositor connection: {error}"))?;
-  let (sender, receiver) = channel::channel();
-  sources
-    .insert_source(receiver, |event, (), app: &mut App| {
-      // the other event is the end of the thread, which leaves the last
-      // monitor in place
-      if let Event::Msg(name) = event {
-        app.set_default_monitor(name);
-      }
-    })
-    .map_err(|error| anyhow!("cannot watch Hyprland's default monitor: {error}"))?;
-  hyprland::watch(sender)?;
   if high_contrast.is_none() {
     let (sender, receiver) = channel::channel();
     sources
