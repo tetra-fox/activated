@@ -42,10 +42,34 @@ activated --title "Activate Linux" --body "Go to Settings to activate Linux."
 
 ## Installation
 
+### Release binaries
+
+Each [release](https://github.com/tetra-fox/activated/releases) has a binary for Linux and macOS, on amd64 and arm64. The Linux ones need glibc 2.35 or newer and fontconfig.
+
+```sh
+chmod +x activated-linux-amd64
+./activated-linux-amd64
+```
+
+The macOS binaries aren't notarized, so one downloaded with a browser needs its quarantine flag removed first:
+
+```sh
+xattr -d com.apple.quarantine activated-macos-universal
+```
+
 ### Nix
 
 ```sh
 nix run github:tetra-fox/activated -- --font /path/to/segoeui.ttf
+```
+
+Every push to `main` and every release is built and pushed to [tetra-fox.cachix.org](https://tetra-fox.cachix.org). Add it as a substituter to download `activated` instead of building it:
+
+```nix
+nix.settings = {
+  substituters = ["https://tetra-fox.cachix.org"];
+  trusted-public-keys = ["tetra-fox.cachix.org-1:l70MnHbfeZm2unwKH47I42/imLanZMMSxJbqoS0FvEs="];
+};
 ```
 
 ### Home Manager
@@ -97,3 +121,5 @@ cargo install --git https://github.com/tetra-fox/activated
 ## License
 
 GPL-3.0-or-later
+
+The release binaries include FreeType. Portions of this software are copyright © The FreeType Project (<https://freetype.org>). All rights reserved.
