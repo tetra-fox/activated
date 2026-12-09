@@ -1,0 +1,21 @@
+[package]
+name = "activated"
+version = "0.1.0"
+description = "The \"Activate Windows\" watermark as a Wayland overlay"
+license = "AGPL-3.0-or-later"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
+fontconfig = "0.11"
+freetype-rs = "0.38"
+smithay-client-toolkit = { version = "0.21", default-features = false }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
