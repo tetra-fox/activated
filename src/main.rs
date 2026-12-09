@@ -35,11 +35,11 @@ use crate::render::Spec;
 #[command(version)]
 struct Args {
   /// Set the first line
-  #[arg(long, value_name = "TEXT", default_value = watermark::TITLE)]
+  #[arg(long, value_name = "TEXT", default_value = watermark::TITLE, allow_hyphen_values = true)]
   title: String,
 
   /// Set the second line
-  #[arg(long, value_name = "TEXT", default_value = watermark::BODY)]
+  #[arg(long, value_name = "TEXT", default_value = watermark::BODY, allow_hyphen_values = true)]
   body: String,
 
   /// Draw with this font file
@@ -113,5 +113,20 @@ fn main() -> ExitCode {
       eprintln!("activated: {error:#}");
       ExitCode::FAILURE
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn text_may_start_with_a_hyphen() {
+    let args = Args::try_parse_from(["activated", "--title", "- Activate -", "--body", "-x"])
+      .expect("free text is taken as it is");
+    assert_eq!(
+      (args.title.as_str(), args.body.as_str()),
+      ("- Activate -", "-x")
+    );
   }
 }
