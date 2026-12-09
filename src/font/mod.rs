@@ -5,6 +5,10 @@
 mod fontconfig;
 #[cfg(target_os = "linux")]
 use fontconfig as system;
+#[cfg(target_os = "macos")]
+mod coretext;
+#[cfg(target_os = "macos")]
+use coretext as system;
 
 use std::path::PathBuf;
 
@@ -30,7 +34,7 @@ pub struct FontFile {
 /// # Errors
 ///
 /// Fails when the system's fonts cannot be searched or hold no font at all.
-/// Without Segoe UI the result is the system's default sans-serif font, named
+/// Without Segoe UI the result is the system's default font, named
 /// in [`FontFile::substitute`].
 pub fn resolve(path: Option<PathBuf>) -> Result<FontFile> {
   match path {

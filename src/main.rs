@@ -12,7 +12,12 @@ mod wayland;
 #[cfg(target_os = "linux")]
 use wayland as backend;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as backend;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("activated has no backend for this platform");
 
 use std::path::PathBuf;
@@ -36,15 +41,15 @@ struct Args {
 
   /// Draw with this font file
   ///
-  /// Without it the Segoe UI family is looked up through fontconfig, and the
-  /// default sans-serif font is used when Segoe UI is not installed.
+  /// Without it the Segoe UI family is looked up among the system's fonts, and
+  /// the system's default font is used when Segoe UI is not installed.
   #[arg(long, value_name = "PATH")]
   font: Option<PathBuf>,
 
-  /// Show on the output with this name, such as DP-1
+  /// Show on the output with this name, such as DP-1 or Built-in Retina Display
   ///
-  /// Without it the primary output is used where the compositor tells which
-  /// one that is, and the first output elsewhere.
+  /// Without it the primary output is used where the system tells which one
+  /// that is, and the first output elsewhere.
   #[arg(long, value_name = "NAME")]
   output: Option<String>,
 

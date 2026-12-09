@@ -2,11 +2,13 @@
 
 use super::EDGE_PERCENT;
 
-/// Returns the top-left corner of a bitmap of `size` in a work area of `work`.
+/// Returns the top-left corner of a bitmap of `size` in a work area that ends at `work`.
 ///
-/// Both are (width, height) in physical pixels. The corner is relative to the
-/// work area's own top-left corner. Windows leaves 5% of the free space on the
-/// right and below, and truncates toward zero.
+/// `work` is the right and the bottom edge of the work area, `size` the width
+/// and height of the bitmap, all in physical pixels. The corner is measured
+/// from the point the edges are measured from, which on Windows is the
+/// monitor's corner and not the work area's. Windows leaves 5% of the free
+/// space on the right and below, and truncates toward zero.
 ///
 /// # Panics
 ///
