@@ -38,6 +38,10 @@ struct Args {
   /// one that is, and the first output elsewhere.
   #[arg(long, value_name = "NAME")]
   output: Option<String>,
+
+  /// Draw fully opaque, as Windows does in high contrast mode
+  #[arg(long)]
+  high_contrast: bool,
 }
 
 fn main() -> ExitCode {
@@ -52,6 +56,7 @@ fn main() -> ExitCode {
       body: args.body,
       font_path: font.path,
       font_index: font.index,
+      high_contrast: args.high_contrast,
     };
     wayland::run(spec, args.output)
   };

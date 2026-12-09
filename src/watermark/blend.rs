@@ -1,6 +1,6 @@
 //! The bitmap and the pixel math that turns ClearType text into gray with alpha.
 
-use super::{GRAY, OPACITY};
+use super::GRAY;
 
 /// Bytes per pixel of a [`Bitmap`].
 pub const BYTES_PER_PIXEL: usize = 4;
@@ -67,10 +67,10 @@ impl Bitmap {
     }
   }
 
-  /// Multiplies every channel by the watermark's constant opacity.
-  pub fn apply_opacity(&mut self) {
+  /// Multiplies every channel by `opacity`, 0 to 255.
+  pub fn apply_opacity(&mut self, opacity: u8) {
     for byte in &mut self.data {
-      *byte = scale(*byte, OPACITY);
+      *byte = scale(*byte, opacity);
     }
   }
 }
@@ -131,7 +131,7 @@ mod tests {
   fn opacity_scales_every_channel() {
     let mut bitmap = Bitmap::new(1, 1);
     bitmap.blend_text(0, 0, &[0, 0, 0], 1);
-    bitmap.apply_opacity();
+    bitmap.apply_opacity(192);
     // 168 * 192 / 255 = 126.49, 255 * 192 / 255 = 192
     assert_eq!(bitmap.data(), [126, 126, 126, 192]);
   }

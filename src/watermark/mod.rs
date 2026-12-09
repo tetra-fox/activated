@@ -26,6 +26,9 @@ pub const GRAY: u8 = 168;
 /// Opacity of the whole watermark, 0 to 255.
 pub const OPACITY: u8 = 192;
 
+/// Opacity of the whole watermark in high contrast mode.
+pub const OPACITY_HIGH_CONTRAST: u8 = 255;
+
 /// Empty columns on the right of the bitmap, in pixels at every DPI.
 pub const PAD_RIGHT: i32 = 6;
 

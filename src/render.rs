@@ -8,7 +8,9 @@ use freetype::Library;
 use crate::text::Font;
 use crate::watermark::blend::{Bitmap, RGB_BYTES_PER_PIXEL};
 use crate::watermark::layout::{self, Block};
-use crate::watermark::{BODY_POINTS, TITLE_POINTS, WRAP_DIVISOR, units};
+use crate::watermark::{
+  BODY_POINTS, OPACITY, OPACITY_HIGH_CONTRAST, TITLE_POINTS, WRAP_DIVISOR, units,
+};
 
 /// What to draw.
 #[derive(Debug, Clone)]
@@ -21,6 +23,8 @@ pub struct Spec {
   pub font_path: PathBuf,
   /// Index of the face in the font file.
   pub font_index: isize,
+  /// Whether to draw fully opaque, as Windows does in high contrast mode.
+  pub high_contrast: bool,
 }
 
 /// A text measured and wrapped in its font.
@@ -54,7 +58,11 @@ pub fn render(spec: &Spec, dpi: i32, screen_width: i32) -> Result<Bitmap> {
   );
   blend(&mut bitmap, &title, 0)?;
   blend(&mut bitmap, &body, usize::try_from(stack.body_top)?)?;
-  bitmap.apply_opacity();
+  bitmap.apply_opacity(if spec.high_contrast {
+    OPACITY_HIGH_CONTRAST
+  } else {
+    OPACITY
+  });
   Ok(bitmap)
 }
 

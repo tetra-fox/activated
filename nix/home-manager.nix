@@ -17,7 +17,8 @@
     ++ flag "title" cfg.title
     ++ flag "body" cfg.body
     ++ flag "font" cfg.font
-    ++ flag "output" cfg.output;
+    ++ flag "output" cfg.output
+    ++ lib.optional cfg.highContrast "--high-contrast";
 
   # systemd expands % and $ in ExecStart, which free text may contain. a script takes only
   # shell quoting
@@ -66,6 +67,8 @@ in {
         compositor tells which one that is, and the first output elsewhere.
       '';
     };
+
+    highContrast = lib.mkEnableOption "the fully opaque look of Windows high contrast mode";
   };
 
   config = lib.mkIf cfg.enable {
