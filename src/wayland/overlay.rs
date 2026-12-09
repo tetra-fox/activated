@@ -112,12 +112,12 @@ impl Overlay {
     self.parts.layer.wl_surface() == surface
   }
 
-  /// Whether the compositor reports a fractional scale for the overlay.
   /// Whether `object` reports the scale of this overlay.
   pub fn is_fractional_scale(&self, object: &WpFractionalScaleV1) -> bool {
     self.parts.fractional.as_ref() == Some(object)
   }
 
+  /// Whether the compositor reports a fractional scale for the overlay.
   pub fn has_fractional_scale(&self) -> bool {
     self.parts.fractional.is_some()
   }
@@ -216,6 +216,16 @@ impl Overlay {
     layer.commit();
     Ok(())
   }
+
+  /// Takes the watermark off the screen and keeps the surface, so that a
+  /// later frame can show it again.
+  pub fn hide(&self) {
+    let Parts { layer, child, .. } = &self.parts;
+    child.attach(None, 0, 0);
+    // the subsurface is synchronized, so this applies with the root's commit
+    child.commit();
+    layer.commit();
+  }
 }
 
 /// Clears `canvas` and copies `bitmap` into it at `inset`.
@@ -230,18 +240,6 @@ fn copy(bitmap: &Bitmap, canvas: &mut [u8], stride: usize, inset: (i32, i32)) ->
     target[left..left + row_bytes].copy_from_slice(source);
   }
   Ok(())
-}
-
-impl Overlay {
-  /// Takes the watermark off the screen and keeps the surface, so that a
-  /// later frame can show it again.
-  pub fn hide(&self) {
-    let Parts { layer, child, .. } = &self.parts;
-    child.attach(None, 0, 0);
-    // the subsurface is synchronized, so this applies with the root's commit
-    child.commit();
-    layer.commit();
-  }
 }
 
 impl Drop for Overlay {
