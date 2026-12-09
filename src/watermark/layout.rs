@@ -38,33 +38,47 @@ impl Block {
 /// Wraps `text` into rows at most `max_width` pixels wide.
 ///
 /// `advances` holds the advance of each `char` of `text` in pixels. A row
-/// breaks at a space once the next word passes `max_width`, and at every line
-/// feed. The spaces at a break belong to neither row. A single word wider than
-/// `max_width` stays whole.
+/// breaks at a space once the next word passes `max_width`, and once at every
+/// CR LF pair, lone CR and lone LF. The spaces at a break belong to neither
+/// row. A single word wider than `max_width` stays whole. An empty line is a
+/// row without width, and an empty text has no rows.
 ///
 /// # Panics
 ///
 /// Panics if `advances` is shorter than the number of chars in `text`.
 pub fn wrap(text: &str, advances: &[i32], row_height: i32, max_width: i32) -> Block {
   let mut rows = Vec::new();
-  let mut advances = advances.iter().copied();
-  let mut offset = 0;
-  for paragraph in text.split('\n') {
-    let chars = paragraph.chars().count();
-    let widths: Vec<i32> = advances.by_ref().take(chars).collect();
-    assert_eq!(widths.len(), chars, "one advance per char");
-    wrap_paragraph(paragraph, &widths, max_width, offset, &mut rows);
-    // the line feed has an advance of its own that no row uses
-    advances.next();
-    offset += paragraph.len() + 1;
+  let mut rest = text;
+  let mut advances = advances;
+  while !text.is_empty() {
+    let offset = text.len() - rest.len();
+    let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+    let (paragraph, tail) = rest.split_at(end);
+    let (widths, after) = advances.split_at(paragraph.chars().count());
+    if paragraph.is_empty() {
+      rows.push(Row {
+        range: offset..offset,
+        width: 0,
+      });
+    } else {
+      wrap_paragraph(paragraph, widths, max_width, offset, &mut rows);
+    }
+    let line_break = if tail.starts_with("\r\n") {
+      2
+    } else {
+      tail.len().min(1)
+    };
+    if line_break == 0 {
+      break;
+    }
+    // the chars of a line break have advances that no row uses
+    advances = &after[line_break..];
+    rest = &tail[line_break..];
   }
   Block { rows, row_height }
 }
 
 fn wrap_paragraph(text: &str, widths: &[i32], max_width: i32, offset: usize, rows: &mut Vec<Row>) {
-  if text.is_empty() {
-    return;
-  }
   let mut row = Row {
     range: offset..offset,
     width: 0,
@@ -166,6 +180,20 @@ mod tests {
   #[test]
   fn breaks_at_line_feeds() {
     assert_eq!(rows("ab\ncd e", 1000), [("ab", 20), ("cd e", 40)]);
+  }
+
+  #[test]
+  fn an_empty_line_is_a_row() {
+    assert_eq!(rows("a\n\nb", 1000), [("a", 10), ("", 0), ("b", 10)]);
+    assert_eq!(rows("\nb", 1000), [("", 0), ("b", 10)]);
+  }
+
+  #[test]
+  fn every_kind_of_line_break_breaks_once() {
+    assert_eq!(
+      rows("a\r\nb\rc\nd", 1000),
+      [("a", 10), ("b", 10), ("c", 10), ("d", 10)]
+    );
   }
 
   #[test]
