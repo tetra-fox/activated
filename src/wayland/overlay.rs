@@ -112,6 +112,11 @@ impl Overlay {
   }
 
   /// Whether the compositor reports a fractional scale for the overlay.
+  /// Whether `object` reports the scale of this overlay.
+  pub fn is_fractional_scale(&self, object: &WpFractionalScaleV1) -> bool {
+    self.parts.fractional.as_ref() == Some(object)
+  }
+
   pub fn has_fractional_scale(&self) -> bool {
     self.parts.fractional.is_some()
   }

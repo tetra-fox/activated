@@ -15,61 +15,91 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint};
 
-use crate::output;
-use crate::render::{Cache, Spec};
+use crate::output::{self, Wanted};
+use crate::render::{Renderer, Slot, Spec};
 use geometry::Screen;
 use overlay::Overlay;
 
-struct App {
-  cache: Cache,
-  wanted: Option<String>,
+/// A window and the bitmap last rendered for it.
+struct Shown {
   overlay: Overlay,
+  slot: Slot,
+}
+
+struct App {
+  renderer: Renderer,
+  wanted: Wanted,
+  /// One window for each screen the watermark shows on.
+  shown: Vec<Shown>,
   /// The error that stopped the application.
   failure: Option<anyhow::Error>,
 }
 
+/// Returns the connected screens, the primary one first.
+fn screens(mtm: MainThreadMarker) -> Vec<Retained<NSScreen>> {
+  NSScreen::screens(mtm).into_iter().collect()
+}
+
+/// Returns the name of each of `screens`, as System Settings lists them.
+fn names(screens: &[Retained<NSScreen>]) -> Vec<String> {
+  screens
+    .iter()
+    .map(|screen| screen.localizedName().to_string())
+    .collect()
+}
+
 impl App {
-  /// Returns the screen to show on: the one named `wanted`, else the primary
-  /// one, which AppKit lists first.
-  fn screen(&self, mtm: MainThreadMarker) -> Option<Retained<NSScreen>> {
-    let screens: Vec<Retained<NSScreen>> = NSScreen::screens(mtm).into_iter().collect();
-    let names: Vec<String> = screens
-      .iter()
-      .map(|screen| screen.localizedName().to_string())
-      .collect();
+  /// Returns the screens to show on.
+  fn targets(&self, mtm: MainThreadMarker) -> Vec<Retained<NSScreen>> {
+    let screens = screens(mtm);
+    let names = names(&screens);
     let names: Vec<Option<&str>> = names.iter().map(|name| Some(name.as_str())).collect();
     // no ranking: the first screen listed is the primary one
-    let index = output::pick(&names, &[], self.wanted.as_deref())?;
-    screens.into_iter().nth(index)
+    let picked = output::pick(&names, &[], &self.wanted);
+    screens
+      .into_iter()
+      .enumerate()
+      .filter(|(index, _)| picked.contains(index))
+      .map(|(_, screen)| screen)
+      .collect()
   }
 
-  /// Renders for the screen as it is now and shows the result there. Without
-  /// a screen to show on, nothing is shown.
+  /// Renders for the screens as they are now and shows the results there, one
+  /// window to a screen.
   fn redraw(&mut self, mtm: MainThreadMarker) -> Result<()> {
-    let Some(screen) = self.screen(mtm) else {
-      self.overlay.hide();
-      return Ok(());
-    };
-    let geometry = Screen {
-      frame: screen.frame(),
-      visible: screen.visibleFrame(),
-      factor: screen.backingScaleFactor(),
-    };
-    let frame = self.cache.frame(&geometry.target()?)?;
-    if frame.is_empty() {
-      self.overlay.hide();
-      return Ok(());
+    let targets = self.targets(mtm);
+    for shown in self.shown.iter().skip(targets.len()) {
+      shown.overlay.hide();
     }
-    // Windows blends without color management, so the pixels are passed on as
-    // values of the screen's own color space
-    let space = screen
-      .colorSpace()
-      .and_then(|space| space.CGColorSpace())
-      .context("screen has no color space")?;
-    let placement = geometry.place(frame.origin, frame.size);
-    self
-      .overlay
-      .show(frame.bitmap, &placement, geometry.factor, &space)
+    self.shown.truncate(targets.len());
+    while self.shown.len() < targets.len() {
+      self.shown.push(Shown {
+        overlay: Overlay::new(mtm)?,
+        slot: Slot::default(),
+      });
+    }
+
+    for (screen, Shown { overlay, slot }) in targets.iter().zip(&mut self.shown) {
+      let geometry = Screen {
+        frame: screen.frame(),
+        visible: screen.visibleFrame(),
+        factor: screen.backingScaleFactor(),
+      };
+      let frame = self.renderer.frame(slot, &geometry.target()?)?;
+      if frame.is_empty() {
+        overlay.hide();
+        continue;
+      }
+      // Windows blends without color management, so the pixels are passed on as
+      // values of the screen's own color space
+      let space = screen
+        .colorSpace()
+        .and_then(|space| space.CGColorSpace())
+        .context("screen has no color space")?;
+      let placement = geometry.place(frame.origin, frame.size);
+      overlay.show(frame.bitmap, &placement, geometry.factor, &space)?;
+    }
+    Ok(())
   }
 }
 
@@ -127,30 +157,28 @@ fn stop(mtm: MainThreadMarker) {
 
 /// Shows `spec` as an overlay until the session ends.
 ///
-/// `output` is the name of the screen to show on, as System Settings lists
-/// it. Without it the primary screen is used, the one with the menu bar.
+/// Screens go by the names System Settings lists them under. The primary
+/// screen is the one with the menu bar.
 ///
 /// # Errors
 ///
 /// Fails when not called on the main thread, or when the watermark cannot be
 /// rendered or shown.
-pub fn run(spec: Spec, output: Option<String>) -> Result<()> {
+pub fn run(spec: Spec, wanted: Wanted) -> Result<()> {
   let mtm = MainThreadMarker::new().context("not started on the main thread")?;
   let application = NSApplication::sharedApplication(mtm);
   // no Dock icon and no menu bar
   application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
   let mut app = App {
-    cache: Cache::new(spec),
-    wanted: output,
-    overlay: Overlay::new(mtm)?,
+    renderer: Renderer::new(spec),
+    wanted,
+    shown: Vec::new(),
     failure: None,
   };
-  if let Some(wanted) = &app.wanted
-    && app.screen(mtm).is_none()
-  {
-    output::warn_missing(wanted);
-  }
+  let names = names(&screens(mtm));
+  let names: Vec<Option<&str>> = names.iter().map(|name| Some(name.as_str())).collect();
+  output::warn_missing(&names, &app.wanted);
   app.redraw(mtm)?;
 
   let delegate = Delegate::new(mtm, app);

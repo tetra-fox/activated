@@ -71,29 +71,30 @@ struct Rendered {
   bitmap: Bitmap,
 }
 
-/// Renders one spec, and again only when the screen it is for changes.
-pub struct Cache {
+/// The last bitmap rendered for one screen, kept so that it is rendered again
+/// only when that screen changes.
+#[derive(Default)]
+pub struct Slot(Option<Rendered>);
+
+/// Renders one spec for any screen.
+pub struct Renderer {
   spec: Spec,
-  rendered: Option<Rendered>,
 }
 
-impl Cache {
-  pub fn new(spec: Spec) -> Cache {
-    Cache {
-      spec,
-      rendered: None,
-    }
+impl Renderer {
+  pub fn new(spec: Spec) -> Renderer {
+    Renderer { spec }
   }
 
   /// Returns the watermark for `target` and its place there, as Windows
-  /// sizes and places it.
+  /// sizes and places it. `slot` is the one of that screen.
   ///
   /// # Errors
   ///
   /// Fails when the font cannot be opened or a glyph cannot be drawn.
-  pub fn frame(&mut self, target: &Target) -> Result<Frame<'_>> {
+  pub fn frame<'a>(&self, slot: &'a mut Slot, target: &Target) -> Result<Frame<'a>> {
     let dpi = units::dpi(target.scale_120);
-    let bitmap = self.bitmap(dpi, target.width)?;
+    let bitmap = self.bitmap(slot, dpi, target.width)?;
     let size = (
       i32::try_from(bitmap.width())?,
       i32::try_from(bitmap.height())?,
@@ -106,8 +107,8 @@ impl Cache {
   }
 
   /// Returns the bitmap for a screen `screen_width` physical pixels wide at `dpi`.
-  fn bitmap(&mut self, dpi: i32, screen_width: i32) -> Result<&Bitmap> {
-    let rendered = match self.rendered.take() {
+  fn bitmap<'a>(&self, slot: &'a mut Slot, dpi: i32, screen_width: i32) -> Result<&'a Bitmap> {
+    let rendered = match slot.0.take() {
       Some(rendered) if rendered.dpi == dpi && rendered.screen_width == screen_width => rendered,
       _ => Rendered {
         dpi,
@@ -115,7 +116,7 @@ impl Cache {
         bitmap: render(&self.spec, dpi, screen_width)?,
       },
     };
-    Ok(&self.rendered.insert(rendered).bitmap)
+    Ok(&slot.0.insert(rendered).bitmap)
   }
 }
 

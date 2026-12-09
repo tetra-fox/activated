@@ -26,6 +26,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
+use crate::output::Wanted;
 use crate::render::Spec;
 
 /// Show the "Activate Windows" watermark over everything on screen
@@ -47,12 +48,13 @@ struct Args {
   #[arg(long, value_name = "PATH")]
   font: Option<PathBuf>,
 
-  /// Show on the output with this name, such as DP-1 or Built-in Retina Display
+  /// Show on the outputs with these names, such as DP-1,HDMI-A-1
   ///
-  /// Without it the primary output is used where the system tells which one
-  /// that is, and the first output elsewhere.
-  #[arg(long, value_name = "NAME")]
-  output: Option<String>,
+  /// The name all stands for every output. Without the option the primary
+  /// output is used where the system tells which one that is, and the first
+  /// output elsewhere.
+  #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+  output: Vec<String>,
 
   /// Draw fully opaque, as Windows does in high contrast mode
   #[arg(long)]
@@ -73,7 +75,7 @@ fn main() -> ExitCode {
       font_index: font.index,
       high_contrast: args.high_contrast,
     };
-    backend::run(spec, args.output)
+    backend::run(spec, Wanted::from_names(args.output))
   };
   match run() {
     Ok(()) => ExitCode::SUCCESS,

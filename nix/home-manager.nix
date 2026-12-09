@@ -17,7 +17,7 @@
     ++ flag "title" cfg.title
     ++ flag "body" cfg.body
     ++ flag "font" cfg.font
-    ++ flag "output" cfg.output
+    ++ lib.optionals (cfg.output != []) ["--output" (lib.concatStringsSep "," cfg.output)]
     ++ lib.optional cfg.highContrast "--high-contrast";
 
   # systemd expands % and $ in ExecStart, which free text may contain. a script takes only
@@ -59,13 +59,14 @@ in {
     };
 
     output = mkOption {
-      type = types.nullOr types.str;
-      default = null;
-      example = "DP-1";
+      # one name on its own is taken as a list of one
+      type = types.coercedTo types.str lib.singleton (types.listOf types.str);
+      default = [];
+      example = ["DP-1" "HDMI-A-1"];
       description = ''
-        The name of the output to show on, on macOS as System Settings lists it. When null the
-        primary output is used where the system tells which one that is, and the first output
-        elsewhere.
+        The names of the outputs to show on, on macOS as System Settings lists them. The name
+        `all` stands for every output. When empty the primary output is used where the system
+        tells which one that is, and the first output elsewhere.
       '';
     };
 

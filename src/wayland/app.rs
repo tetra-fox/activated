@@ -31,11 +31,17 @@ use super::hyprland;
 use super::kde::OutputOrder;
 use super::overlay::{self, Overlay, Parts};
 use super::scale::Scale;
-use crate::output;
-use crate::render::{Cache, Spec, Target};
+use crate::output::{self, Wanted};
+use crate::render::{Renderer, Slot, Spec, Target};
 
 /// Namespace of the layer surface, for compositor rules.
 const NAMESPACE: &str = "activated";
+
+/// An overlay and the bitmap last rendered for it.
+struct Shown {
+  overlay: Overlay,
+  slot: Slot,
+}
 
 pub struct App {
   registry: RegistryState,
@@ -48,8 +54,8 @@ pub struct App {
   fractional: Option<WpFractionalScaleManagerV1>,
   pool: SlotPool,
 
-  cache: Cache,
-  wanted: Option<String>,
+  renderer: Renderer,
+  wanted: Wanted,
   // the three below are fed by the handlers in the primary module
   pub(super) order: OutputOrder,
   /// Extends output heads with COSMIC's primary flag. Only on COSMIC.
@@ -59,7 +65,8 @@ pub struct App {
   hyprland_warned: bool,
   /// False until the compositor's initial state has arrived.
   started: bool,
-  overlay: Option<Overlay>,
+  /// One overlay for each output the watermark shows on.
+  shown: Vec<Shown>,
   failure: Option<anyhow::Error>,
 }
 
@@ -74,7 +81,7 @@ impl App {
     globals: &GlobalList,
     handle: &QueueHandle<App>,
     spec: Spec,
-    wanted: Option<String>,
+    wanted: Wanted,
   ) -> Result<App> {
     let compositor =
       CompositorState::bind(globals, handle).context("compositor lacks wl_compositor")?;
@@ -110,27 +117,42 @@ impl App {
       viewporter,
       fractional,
       pool,
-      cache: Cache::new(spec),
+      renderer: Renderer::new(spec),
       wanted,
       order: OutputOrder::default(),
       head_extender,
       primary: Primary::default(),
       hyprland_warned: false,
       started: false,
-      overlay: None,
+      shown: Vec::new(),
       failure: None,
     })
   }
 
-  /// Creates the overlay once the compositor's initial state is known.
+  /// Creates the overlays once the compositor's initial state is known.
   pub fn start(&mut self, handle: &QueueHandle<App>) {
     self.started = true;
     self.select(handle, None);
-    if self.overlay.is_none()
-      && let Some(wanted) = &self.wanted
-    {
-      output::warn_missing(wanted);
-    }
+    let outputs = self.connected(None);
+    let names: Vec<Option<&str>> = outputs.iter().map(|(_, name)| name.as_deref()).collect();
+    output::warn_missing(&names, &self.wanted);
+  }
+
+  /// Returns the connected outputs and their names, in the order the
+  /// compositor advertised them.
+  ///
+  /// `removed` is an output that is going away. It is still listed while its
+  /// removal is being handled.
+  fn connected(&self, removed: Option<&WlOutput>) -> Vec<(WlOutput, Option<String>)> {
+    self
+      .outputs
+      .outputs()
+      .filter(|output| Some(output) != removed)
+      .map(|output| {
+        let name = self.outputs.info(&output).and_then(|info| info.name);
+        (output, name)
+      })
+      .collect()
   }
 
   /// Whether the primary output arrives through extended output heads.
@@ -143,10 +165,9 @@ impl App {
     self.failure.take().map_or(Ok(()), Err)
   }
 
-  /// Moves the overlay to the output it belongs on, if that changed.
+  /// Puts an overlay on every output the watermark belongs on and on no other.
   ///
-  /// `removed` is an output that is going away. It is still listed while its
-  /// removal is being handled.
+  /// `removed` is an output that is going away.
   pub(super) fn select(&mut self, handle: &QueueHandle<App>, removed: Option<&WlOutput>) {
     if !self.started {
       return;
@@ -156,32 +177,42 @@ impl App {
       .into_iter()
       .find(|names| !names.is_empty())
       .unwrap_or_default();
-    let outputs: Vec<WlOutput> = self
-      .outputs
-      .outputs()
-      .filter(|output| Some(output) != removed)
+    let outputs = self.connected(removed);
+    let names: Vec<Option<&str>> = outputs.iter().map(|(_, name)| name.as_deref()).collect();
+    let targets: Vec<&WlOutput> = output::pick(&names, ranking, &self.wanted)
+      .into_iter()
+      .map(|index| &outputs[index].0)
       .collect();
-    let infos: Vec<_> = outputs
-      .iter()
-      .map(|output| self.outputs.info(output))
-      .collect();
-    let names: Vec<Option<&str>> = infos
-      .iter()
-      .map(|info| info.as_ref().and_then(|info| info.name.as_deref()))
-      .collect();
-    let target = output::pick(&names, ranking, self.wanted.as_deref()).map(|index| &outputs[index]);
 
-    if self.overlay.as_ref().map(Overlay::output) == target {
-      return;
-    }
-    // the old overlay goes first, so its surfaces are gone before new ones appear
-    self.overlay = None;
-    if let Some(output) = target {
+    // the overlays that leave go first, so their surfaces are gone before new
+    // ones appear
+    self
+      .shown
+      .retain(|shown| targets.contains(&shown.overlay.output()));
+    for output in targets {
+      if self
+        .shown
+        .iter()
+        .any(|shown| shown.overlay.output() == output)
+      {
+        continue;
+      }
       match self.create_overlay(handle, output) {
-        Ok(overlay) => self.overlay = Some(overlay),
+        Ok(overlay) => self.shown.push(Shown {
+          overlay,
+          slot: Slot::default(),
+        }),
         Err(error) => self.failure = Some(error),
       }
     }
+  }
+
+  /// Returns the place in `shown` of the overlay whose root surface is `surface`.
+  fn index_of(&self, surface: &WlSurface) -> Option<usize> {
+    self
+      .shown
+      .iter()
+      .position(|shown| shown.overlay.is_root(surface))
   }
 
   /// Returns Hyprland's default monitor as a ranking. Empty elsewhere.
@@ -231,72 +262,70 @@ impl App {
     Ok(Overlay::new(parts, empty.wl_region(), scale))
   }
 
-  /// Renders for the overlay's current scale and work area and shows the result.
-  fn redraw(&mut self) {
-    if let Err(error) = self.try_redraw() {
+  /// Renders for the current scale and work area of the overlay at `index`
+  /// and shows the result.
+  fn redraw(&mut self, index: usize) {
+    if let Err(error) = self.try_redraw(index) {
       self.failure = Some(error);
     }
   }
 
-  fn try_redraw(&mut self) -> Result<()> {
-    let Some(overlay) = &self.overlay else {
-      return Ok(());
-    };
+  fn try_redraw(&mut self, index: usize) -> Result<()> {
+    let Shown { overlay, slot } = &mut self.shown[index];
     let Some(work) = overlay.work_area()? else {
       return Ok(());
     };
     let target = Target {
       scale_120: overlay.scale().as_120ths(),
-      width: self.screen_width(overlay.output())?,
+      width: screen_width(&self.outputs, overlay.output())?,
       // layer shell tells the size of the work area and not where it starts
       work: work.physical,
     };
-    let frame = self.cache.frame(&target)?;
+    let frame = self.renderer.frame(slot, &target)?;
     overlay.present(&mut self.pool, &frame, work.logical)
-  }
-
-  /// Returns the width of `output` in physical pixels as it is oriented.
-  fn screen_width(&self, output: &WlOutput) -> Result<i32> {
-    let info = self
-      .outputs
-      .info(output)
-      .context("output has no description")?;
-    let mode = info
-      .modes
-      .iter()
-      .find(|mode| mode.current)
-      .context("output has no current mode")?;
-    let (width, height) = mode.dimensions;
-    Ok(match info.transform {
-      Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270 => height,
-      _ => width,
-    })
   }
 }
 
+/// Returns the width of `output` in physical pixels as it is oriented.
+fn screen_width(outputs: &OutputState, output: &WlOutput) -> Result<i32> {
+  let info = outputs.info(output).context("output has no description")?;
+  let mode = info
+    .modes
+    .iter()
+    .find(|mode| mode.current)
+    .context("output has no current mode")?;
+  let (width, height) = mode.dimensions;
+  Ok(match info.transform {
+    Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270 => height,
+    _ => width,
+  })
+}
+
 impl LayerShellHandler for App {
-  fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+  fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
     // the compositor closes the surface when its output goes away. the
     // removal of that output selects where to show again
-    self.overlay = None;
+    self
+      .shown
+      .retain(|shown| !shown.overlay.is_root(layer.wl_surface()));
   }
 
   fn configure(
     &mut self,
     _: &Connection,
     _: &QueueHandle<Self>,
-    _: &LayerSurface,
+    layer: &LayerSurface,
     configure: LayerSurfaceConfigure,
     _serial: u32,
   ) {
-    let Some(overlay) = &mut self.overlay else {
+    let Some(index) = self.index_of(layer.wl_surface()) else {
       return;
     };
     let (width, height) = configure.new_size;
     match overlay::work_area_size(width, height) {
       Ok(size) => {
-        overlay.set_work_area(size);
-        self.redraw();
+        self.shown[index].overlay.set_work_area(size);
+        self.redraw(index);
       }
       Err(error) => self.failure = Some(error),
     }
@@ -311,17 +340,18 @@ impl CompositorHandler for App {
     surface: &WlSurface,
     factor: i32,
   ) {
-    let Some(overlay) = &mut self.overlay else {
+    let Some(index) = self.index_of(surface) else {
       return;
     };
+    let overlay = &mut self.shown[index].overlay;
     // the fractional scale is the exact one where the compositor sends it
-    if !overlay.is_root(surface) || overlay.has_fractional_scale() {
+    if overlay.has_fractional_scale() {
       return;
     }
     match Scale::from_factor(factor) {
       Some(scale) => {
         overlay.set_scale(scale);
-        self.redraw();
+        self.redraw(index);
       }
       None => self.failure = Some(anyhow!("compositor sent a scale factor of {factor}")),
     }
@@ -355,12 +385,12 @@ impl OutputHandler for App {
   fn update_output(&mut self, _: &Connection, handle: &QueueHandle<Self>, output: WlOutput) {
     self.select(handle, None);
     // a new mode or rotation changes the width the text wraps at
-    if self
-      .overlay
-      .as_ref()
-      .is_some_and(|overlay| overlay.output() == &output)
+    if let Some(index) = self
+      .shown
+      .iter()
+      .position(|shown| shown.overlay.output() == &output)
     {
-      self.redraw();
+      self.redraw(index);
     }
   }
 
@@ -385,7 +415,7 @@ impl ProvidesRegistryState for App {
 impl Dispatch<WpFractionalScaleV1, ()> for App {
   fn event(
     app: &mut App,
-    _: &WpFractionalScaleV1,
+    object: &WpFractionalScaleV1,
     event: wp_fractional_scale_v1::Event,
     (): &(),
     _: &Connection,
@@ -394,13 +424,17 @@ impl Dispatch<WpFractionalScaleV1, ()> for App {
     let wp_fractional_scale_v1::Event::PreferredScale { scale } = event else {
       return;
     };
-    let Some(overlay) = &mut app.overlay else {
+    let Some(index) = app
+      .shown
+      .iter()
+      .position(|shown| shown.overlay.is_fractional_scale(object))
+    else {
       return;
     };
     match Scale::from_120ths(scale) {
       Some(scale) => {
-        overlay.set_scale(scale);
-        app.redraw();
+        app.shown[index].overlay.set_scale(scale);
+        app.redraw(index);
       }
       None => app.failure = Some(anyhow!("compositor sent a fractional scale of {scale}")),
     }

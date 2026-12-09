@@ -1,25 +1,63 @@
-//! Choice of the output the watermark shows on.
+//! Choice of the outputs the watermark shows on.
 
-/// Returns the index of the output to show on, or `None` when it is absent.
-///
-/// `names` holds the name of each connected output, in the order the system
-/// lists them. `order` is the system's own ranking with the primary output
-/// first, empty when it has none. `wanted` is the name the user asked for and
-/// wins over both.
-pub fn pick(names: &[Option<&str>], order: &[String], wanted: Option<&str>) -> Option<usize> {
-  let find = |name: &str| names.iter().position(|&candidate| candidate == Some(name));
-  match wanted {
-    Some(wanted) => find(wanted),
-    None => order
-      .iter()
-      .find_map(|name| find(name))
-      .or(if names.is_empty() { None } else { Some(0) }),
+/// Name that stands for every connected output.
+const ALL: &str = "all";
+
+/// The outputs the user asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+  /// The primary output only, as on Windows.
+  Primary,
+  /// The outputs with these names.
+  Named(Vec<String>),
+  /// Every connected output.
+  All,
+}
+
+impl Wanted {
+  /// Reads the names given on the command line. None is the primary output,
+  /// and the single name `all` is every output.
+  pub fn from_names(names: Vec<String>) -> Wanted {
+    match names.as_slice() {
+      [] => Wanted::Primary,
+      [name] if name == ALL => Wanted::All,
+      _ => Wanted::Named(names),
+    }
   }
 }
 
-/// Tells the user that the output they asked for is not there yet.
-pub fn warn_missing(wanted: &str) {
-  eprintln!("activated: output {wanted} is not connected, waiting for it");
+/// Returns the indices of the outputs to show on, in the order of `names`.
+///
+/// `names` holds the name of each connected output, in the order the system
+/// lists them. `order` is the system's own ranking with the primary output
+/// first, empty when it has none. Without one the first output listed stands
+/// in for the primary.
+pub fn pick(names: &[Option<&str>], order: &[String], wanted: &Wanted) -> Vec<usize> {
+  let find = |name: &str| names.iter().position(|&candidate| candidate == Some(name));
+  match wanted {
+    Wanted::Primary => order
+      .iter()
+      .find_map(|name| find(name))
+      .or(if names.is_empty() { None } else { Some(0) })
+      .into_iter()
+      .collect(),
+    Wanted::Named(wanted) => (0..names.len())
+      .filter(|&index| names[index].is_some_and(|name| wanted.iter().any(|w| w == name)))
+      .collect(),
+    Wanted::All => (0..names.len()).collect(),
+  }
+}
+
+/// Tells the user which of the outputs they named are not connected.
+pub fn warn_missing(names: &[Option<&str>], wanted: &Wanted) {
+  let Wanted::Named(wanted) = wanted else {
+    return;
+  };
+  for name in wanted {
+    if !names.contains(&Some(name.as_str())) {
+      eprintln!("activated: output {name} is not connected, waiting for it");
+    }
+  }
 }
 
 #[cfg(test)]
@@ -28,31 +66,51 @@ mod tests {
 
   const NAMES: [Option<&str>; 3] = [Some("DP-3"), Some("DP-1"), None];
 
-  fn order(names: &[&str]) -> Vec<String> {
+  fn strings(names: &[&str]) -> Vec<String> {
     names.iter().map(|&name| name.to_owned()).collect()
   }
 
-  #[test]
-  fn the_requested_output_wins() {
-    assert_eq!(pick(&NAMES, &order(&["DP-3"]), Some("DP-1")), Some(1));
+  fn named(names: &[&str]) -> Wanted {
+    Wanted::from_names(strings(names))
   }
 
   #[test]
-  fn a_missing_requested_output_is_not_replaced() {
-    assert_eq!(pick(&NAMES, &order(&["DP-3"]), Some("HDMI-A-1")), None);
+  fn no_name_is_the_primary_and_all_is_every_output() {
+    assert_eq!(named(&[]), Wanted::Primary);
+    assert_eq!(named(&["all"]), Wanted::All);
+    assert_eq!(named(&["DP-1"]), Wanted::Named(strings(&["DP-1"])));
+  }
+
+  #[test]
+  fn named_outputs_win_over_the_ranking() {
+    assert_eq!(pick(&NAMES, &strings(&["DP-3"]), &named(&["DP-1"])), [1]);
+  }
+
+  #[test]
+  fn several_named_outputs_are_all_picked() {
+    assert_eq!(pick(&NAMES, &[], &named(&["DP-1", "DP-3"])), [0, 1]);
+  }
+
+  #[test]
+  fn a_missing_named_output_is_not_replaced() {
+    assert!(pick(&NAMES, &strings(&["DP-3"]), &named(&["HDMI-A-1"])).is_empty());
+    assert_eq!(pick(&NAMES, &[], &named(&["HDMI-A-1", "DP-1"])), [1]);
+  }
+
+  #[test]
+  fn all_picks_outputs_without_a_name_too() {
+    assert_eq!(pick(&NAMES, &[], &Wanted::All), [0, 1, 2]);
   }
 
   #[test]
   fn the_first_ranked_output_that_exists_is_primary() {
-    assert_eq!(
-      pick(&NAMES, &order(&["HDMI-A-1", "DP-1", "DP-3"]), None),
-      Some(1)
-    );
+    let order = strings(&["HDMI-A-1", "DP-1", "DP-3"]);
+    assert_eq!(pick(&NAMES, &order, &Wanted::Primary), [1]);
   }
 
   #[test]
-  fn without_a_ranking_the_first_advertised_output_is_used() {
-    assert_eq!(pick(&NAMES, &[], None), Some(0));
-    assert_eq!(pick(&[], &[], None), None);
+  fn without_a_ranking_the_first_listed_output_is_primary() {
+    assert_eq!(pick(&NAMES, &[], &Wanted::Primary), [0]);
+    assert!(pick(&[], &[], &Wanted::Primary).is_empty());
   }
 }
