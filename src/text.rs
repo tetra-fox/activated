@@ -27,7 +27,9 @@ impl Font {
     let face = library
       .new_face(path, index)
       .with_context(|| format!("cannot open font {}", path.display()))?;
-    face.set_pixel_sizes(0, u32::try_from(pixel_height)?)?;
+    face
+      .set_pixel_sizes(0, u32::try_from(pixel_height)?)
+      .with_context(|| format!("cannot size font {} to {pixel_height} px", path.display()))?;
     let metrics = face.size_metrics().context("font has no size metrics")?;
     // 26.6 fixed point, already rounded to whole pixels for hinted TrueType
     let ascent = i32::try_from(metrics.ascender >> 6)?;
@@ -56,8 +58,17 @@ impl Font {
   /// GDI ClearType keeps the advances of fully hinted aliased text. FreeType
   /// hints horizontally only for the mono target, so that load gives them.
   fn advance(&self, char: char) -> Result<i32> {
-    self.face.load_char(char as usize, LoadFlag::TARGET_MONO)?;
+    self.load(char, LoadFlag::TARGET_MONO)?;
     Ok(i32::try_from(self.face.glyph().advance().x >> 6)?)
+  }
+
+  /// Loads the outline of `char`. An embedded bitmap strike at this size would
+  /// replace it, with the strike's own advance and no subpixel coverage.
+  fn load(&self, char: char, target: LoadFlag) -> Result<()> {
+    self
+      .face
+      .load_char(char as usize, target | LoadFlag::NO_BITMAP)
+      .with_context(|| format!("cannot load glyph of {char:?}"))
   }
 
   /// Draws `text` in black onto `rgb` with its top-left corner at (0, `top`).
@@ -72,11 +83,14 @@ impl Font {
     let mut pen = 0;
     for char in text.chars() {
       let advance = self.advance(char)?;
-      self.face.load_char(char as usize, LoadFlag::TARGET_LCD)?;
+      self.load(char, LoadFlag::TARGET_LCD)?;
       let glyph = self.face.glyph();
-      glyph.render_glyph(RenderMode::Lcd)?;
+      glyph
+        .render_glyph(RenderMode::Lcd)
+        .with_context(|| format!("cannot render glyph of {char:?}"))?;
       let bitmap = glyph.bitmap();
-      if bitmap.rows() > 0 {
+      // a glyph without area in either direction has no buffer and no pitch
+      if bitmap.rows() > 0 && bitmap.width() > 0 {
         ensure!(
           matches!(bitmap.pixel_mode()?, PixelMode::Lcd),
           "glyph of {char:?} is not an outline"
