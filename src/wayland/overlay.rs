@@ -22,6 +22,7 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1:
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
 use super::scale::{self, Scale};
+use crate::render::Frame;
 use crate::watermark::blend::{BYTES_PER_PIXEL, Bitmap};
 
 /// The Wayland objects of one overlay, created by the caller.
@@ -49,16 +50,6 @@ pub struct WorkArea {
   pub logical: (i32, i32),
   /// Width and height in physical pixels.
   pub physical: (i32, i32),
-}
-
-/// A rendered watermark and where it goes.
-pub struct Frame<'a> {
-  /// The image.
-  pub bitmap: &'a Bitmap,
-  /// Width and height of the image in physical pixels.
-  pub size: (i32, i32),
-  /// Corner of the image in the work area, in physical pixels.
-  pub origin: (i32, i32),
 }
 
 /// Reads the logical size of the work area from a configure.
@@ -181,7 +172,7 @@ impl Overlay {
       ..
     } = &self.parts;
 
-    if frame.size.0 == 0 || frame.size.1 == 0 {
+    if frame.is_empty() {
       child.attach(None, 0, 0);
     } else {
       let placement = scale::place(self.scale, frame.origin, frame.size)

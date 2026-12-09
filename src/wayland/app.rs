@@ -43,10 +43,9 @@ use super::cosmic::Primary;
 use super::hyprland;
 use super::kde::OutputOrder;
 use super::output;
-use super::overlay::{self, Frame, Overlay, Parts};
+use super::overlay::{self, Overlay, Parts};
 use super::scale::Scale;
-use crate::render::{Cache, Spec};
-use crate::watermark::{position, units};
+use crate::render::{Cache, Spec, Target};
 
 /// Namespace of the layer surface, for compositor rules.
 const NAMESPACE: &str = "activated";
@@ -258,19 +257,13 @@ impl App {
     let Some(work) = overlay.work_area()? else {
       return Ok(());
     };
-    let dpi = units::dpi(overlay.scale().as_120ths());
-    let screen_width = self.screen_width(overlay.output())?;
-
-    let bitmap = self.cache.get(dpi, screen_width)?;
-    let size = (
-      i32::try_from(bitmap.width())?,
-      i32::try_from(bitmap.height())?,
-    );
-    let frame = Frame {
-      bitmap,
-      size,
-      origin: position::origin(work.physical, size),
+    let target = Target {
+      scale_120: overlay.scale().as_120ths(),
+      width: self.screen_width(overlay.output())?,
+      // layer shell tells the size of the work area and not where it starts
+      work: work.physical,
     };
+    let frame = self.cache.frame(&target)?;
     overlay.present(&mut self.pool, &frame, work.logical)
   }
 

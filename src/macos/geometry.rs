@@ -7,6 +7,8 @@
 use anyhow::{Result, ensure};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
+use crate::render::Target;
+
 /// A screen as AppKit describes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Screen {
@@ -28,12 +30,22 @@ pub struct Placement {
 }
 
 impl Screen {
-  /// Scale of the screen in 120ths, the unit Windows DPI is derived from.
+  /// Returns the screen in the terms the watermark is fitted to.
   ///
   /// # Errors
   ///
-  /// Fails when the scale is not a positive number that fits.
-  pub fn scale_120(&self) -> Result<u32> {
+  /// Fails when the scale is not a positive number that fits, or a length in
+  /// pixels does not fit in an `i32`.
+  pub fn target(&self) -> Result<Target> {
+    Ok(Target {
+      scale_120: self.scale_120()?,
+      width: self.width()?,
+      work: self.work_edges()?,
+    })
+  }
+
+  /// Scale of the screen in 120ths, the unit Windows DPI is derived from.
+  fn scale_120(&self) -> Result<u32> {
     let scale = (self.factor * 120.0).round();
     ensure!(
       scale >= 1.0 && scale <= f64::from(i32::MAX),
@@ -45,22 +57,14 @@ impl Screen {
   }
 
   /// Width of the screen in physical pixels.
-  ///
-  /// # Errors
-  ///
-  /// Fails when the width does not fit in an `i32`.
-  pub fn width(&self) -> Result<i32> {
+  fn width(&self) -> Result<i32> {
     self.pixels(self.frame.size.width)
   }
 
   /// Right and bottom edge of the work area in physical pixels, measured from
   /// the screen's top-left corner. Windows calls them `rcWork.right` and
   /// `rcWork.bottom`.
-  ///
-  /// # Errors
-  ///
-  /// Fails when an edge does not fit in an `i32`.
-  pub fn work_edges(&self) -> Result<(i32, i32)> {
+  fn work_edges(&self) -> Result<(i32, i32)> {
     let (frame, visible) = (self.frame, self.visible);
     let right = visible.origin.x + visible.size.width - frame.origin.x;
     // y is up, so the lower edge of the work area is its origin

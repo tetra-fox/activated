@@ -9,7 +9,7 @@ use crate::text::Font;
 use crate::watermark::blend::{Bitmap, RGB_BYTES_PER_PIXEL};
 use crate::watermark::layout::{self, Block};
 use crate::watermark::{
-  BODY_POINTS, OPACITY, OPACITY_HIGH_CONTRAST, TITLE_POINTS, WRAP_DIVISOR, units,
+  BODY_POINTS, OPACITY, OPACITY_HIGH_CONTRAST, TITLE_POINTS, WRAP_DIVISOR, position, units,
 };
 
 /// What to draw.
@@ -25,6 +25,36 @@ pub struct Spec {
   pub font_index: isize,
   /// Whether to draw fully opaque, as Windows does in high contrast mode.
   pub high_contrast: bool,
+}
+
+/// The screen a watermark is fitted to, in the terms Windows measures it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+  /// Scale of the screen in 120ths: 120 is 100%, 180 is 150%.
+  pub scale_120: u32,
+  /// Width of the screen in physical pixels.
+  pub width: i32,
+  /// Right and bottom edge of the work area in physical pixels. Windows
+  /// measures them from the screen's top-left corner.
+  pub work: (i32, i32),
+}
+
+/// A rendered watermark and where it goes.
+pub struct Frame<'a> {
+  /// The image.
+  pub bitmap: &'a Bitmap,
+  /// Width and height of the image in physical pixels.
+  pub size: (i32, i32),
+  /// Top-left corner of the image in physical pixels, from the point the
+  /// edges of the work area are measured from.
+  pub origin: (i32, i32),
+}
+
+impl Frame<'_> {
+  /// Whether the image has no pixels, as with two empty lines.
+  pub fn is_empty(&self) -> bool {
+    self.size.0 == 0 || self.size.1 == 0
+  }
 }
 
 /// A text measured and wrapped in its font.
@@ -55,12 +85,28 @@ impl Cache {
     }
   }
 
-  /// Returns the bitmap for a screen `screen_width` physical pixels wide at `dpi`.
+  /// Returns the watermark for `target` and its place there, as Windows
+  /// sizes and places it.
   ///
   /// # Errors
   ///
   /// Fails when the font cannot be opened or a glyph cannot be drawn.
-  pub fn get(&mut self, dpi: i32, screen_width: i32) -> Result<&Bitmap> {
+  pub fn frame(&mut self, target: &Target) -> Result<Frame<'_>> {
+    let dpi = units::dpi(target.scale_120);
+    let bitmap = self.bitmap(dpi, target.width)?;
+    let size = (
+      i32::try_from(bitmap.width())?,
+      i32::try_from(bitmap.height())?,
+    );
+    Ok(Frame {
+      bitmap,
+      size,
+      origin: position::origin(target.work, size),
+    })
+  }
+
+  /// Returns the bitmap for a screen `screen_width` physical pixels wide at `dpi`.
+  fn bitmap(&mut self, dpi: i32, screen_width: i32) -> Result<&Bitmap> {
     let rendered = match self.rendered.take() {
       Some(rendered) if rendered.dpi == dpi && rendered.screen_width == screen_width => rendered,
       _ => Rendered {

@@ -16,7 +16,6 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint};
 
 use crate::render::{Cache, Spec};
-use crate::watermark::{position, units};
 use geometry::Screen;
 use overlay::Overlay;
 
@@ -51,27 +50,21 @@ impl App {
       visible: screen.visibleFrame(),
       factor: screen.backingScaleFactor(),
     };
-    let dpi = units::dpi(geometry.scale_120()?);
-    let bitmap = self.cache.get(dpi, geometry.width()?)?;
-    let size = (
-      i32::try_from(bitmap.width())?,
-      i32::try_from(bitmap.height())?,
-    );
-    if size.0 == 0 || size.1 == 0 {
+    let frame = self.cache.frame(&geometry.target()?)?;
+    if frame.is_empty() {
       self.overlay.hide();
       return Ok(());
     }
-    let origin = position::origin(geometry.work_edges()?, size);
     // Windows blends without color management, so the pixels are passed on as
     // values of the screen's own color space
     let space = screen
       .colorSpace()
       .and_then(|space| space.CGColorSpace())
       .context("screen has no color space")?;
-    let placement = geometry.place(origin, size);
+    let placement = geometry.place(frame.origin, frame.size);
     self
       .overlay
-      .show(bitmap, &placement, geometry.factor, &space)
+      .show(frame.bitmap, &placement, geometry.factor, &space)
   }
 }
 
