@@ -35,8 +35,9 @@ impl Overlay {
   ///
   /// Fails when the window has no content view.
   pub fn new(mtm: MainThreadMarker) -> Result<Overlay> {
-    // SAFETY: a borderless buffered window is a valid combination, and the
-    // window is kept alive by the returned value
+    // SAFETY: a borderless buffered window is a valid combination. AppKit
+    // releases a window on close by default, which the next call turns off
+    // before anything can close it
     let window = unsafe {
       NSWindow::initWithContentRect_styleMask_backing_defer(
         NSWindow::alloc(mtm),
@@ -46,8 +47,8 @@ impl Overlay {
         false,
       )
     };
-    // SAFETY: the window is owned here and never closed, so releasing it on
-    // close would only free it a second time
+    // SAFETY: false stops AppKit from releasing the window on close, so the
+    // Retained stays its only owner
     unsafe { window.setReleasedWhenClosed(false) };
     window.setOpaque(false);
     window.setBackgroundColor(Some(&NSColor::clearColor()));
