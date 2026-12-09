@@ -1,0 +1,44 @@
+//! Finds the font file the watermark is drawn with.
+
+// each platform has one module that looks fonts up in its font system
+#[cfg(target_os = "linux")]
+mod fontconfig;
+#[cfg(target_os = "linux")]
+use fontconfig as system;
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+/// Family Windows draws the English watermark in.
+const FAMILY: &str = "Segoe UI";
+
+/// A face in a font file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFile {
+  /// Path of the font file.
+  pub path: PathBuf,
+  /// Index of the face in the file.
+  pub index: isize,
+  /// Family of the font drawn with, when Segoe UI is not installed.
+  pub substitute: Option<String>,
+}
+
+/// Returns the font to draw with: `path` when given, else Segoe UI from the
+/// system's fonts.
+///
+/// # Errors
+///
+/// Fails when the system's fonts cannot be searched or hold no font at all.
+/// Without Segoe UI the result is the system's default sans-serif font, named
+/// in [`FontFile::substitute`].
+pub fn resolve(path: Option<PathBuf>) -> Result<FontFile> {
+  match path {
+    Some(path) => Ok(FontFile {
+      path,
+      index: 0,
+      substitute: None,
+    }),
+    None => system::lookup(FAMILY),
+  }
+}

@@ -1,10 +1,19 @@
-//! The "Activate Windows" watermark as a Wayland overlay.
+//! The "Activate Windows" watermark as an overlay above every window.
 
 mod font;
 mod render;
 mod text;
 mod watermark;
+
+// each platform has one backend, a module with a `run` that shows a `Spec`
+// until the session ends
+#[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "linux")]
+use wayland as backend;
+
+#[cfg(not(target_os = "linux"))]
+compile_error!("activated has no backend for this platform");
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -58,7 +67,7 @@ fn main() -> ExitCode {
       font_index: font.index,
       high_contrast: args.high_contrast,
     };
-    wayland::run(spec, args.output)
+    backend::run(spec, args.output)
   };
   match run() {
     Ok(()) => ExitCode::SUCCESS,
