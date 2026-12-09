@@ -1,0 +1,86 @@
+# the home manager module: services.activated runs the overlay as a systemd user unit bound
+# to the wayland session
+{self}: {
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
+  inherit (lib) mkOption types literalExpression;
+  cfg = config.services.activated;
+  target = config.wayland.systemd.target;
+
+  # an unset option passes no flag, so the binary keeps the only copy of its defaults
+  flag = name: value: lib.optionals (value != null) ["--${name}" (toString value)];
+  arguments =
+    [(lib.getExe cfg.package)]
+    ++ flag "title" cfg.title
+    ++ flag "body" cfg.body
+    ++ flag "font" cfg.font
+    ++ flag "output" cfg.output;
+
+  # systemd expands % and $ in ExecStart, which free text may contain. a script takes only
+  # shell quoting
+  start = pkgs.writeShellScript "activated" "exec ${lib.escapeShellArgs arguments}";
+in {
+  options.services.activated = {
+    enable = lib.mkEnableOption "the \"Activate Windows\" watermark overlay";
+
+    package = mkOption {
+      type = types.package;
+      default = pkgs.activated or self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      defaultText = literalExpression "pkgs.activated";
+      description = "The activated package to run.";
+    };
+
+    title = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "Activate Linux";
+      description = "The first line. The Windows text when null.";
+    };
+
+    body = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "Go to Settings to activate Linux.";
+      description = "The second line. The Windows text when null.";
+    };
+
+    font = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      example = "/mnt/windows/Windows/Fonts/segoeui.ttf";
+      description = ''
+        The font file to draw with. When null the Segoe UI family is looked up through
+        fontconfig, and the service fails when it is not installed.
+      '';
+    };
+
+    output = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "DP-1";
+      description = ''
+        The name of the output to show on. When null the primary output is used where the
+        compositor tells which one that is, and the first output elsewhere.
+      '';
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    systemd.user.services.activated = {
+      Unit = {
+        Description = "Activate Windows watermark";
+        PartOf = [target];
+        After = [target];
+        ConditionEnvironment = "WAYLAND_DISPLAY";
+      };
+      Service = {
+        ExecStart = start;
+        Restart = "on-failure";
+      };
+      Install.WantedBy = [target];
+    };
+  };
+}

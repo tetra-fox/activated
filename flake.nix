@@ -43,6 +43,8 @@
       };
     });
 
+    homeManagerModules.default = import ./nix/home-manager.nix {inherit self;};
+
     formatter = ci.formatter;
   };
 }
