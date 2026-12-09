@@ -53,7 +53,7 @@ in {
       example = "/mnt/windows/Windows/Fonts/segoeui.ttf";
       description = ''
         The font file to draw with. When null the Segoe UI family is looked up through
-        fontconfig, and the service fails when it is not installed.
+        fontconfig, and the default sans-serif font is used when Segoe UI is not installed.
       '';
     };
 

@@ -27,7 +27,8 @@ struct Args {
 
   /// Draw with this font file
   ///
-  /// Without it the Segoe UI family is looked up through fontconfig.
+  /// Without it the Segoe UI family is looked up through fontconfig, and the
+  /// default sans-serif font is used when Segoe UI is not installed.
   #[arg(long, value_name = "PATH")]
   font: Option<PathBuf>,
 
@@ -43,6 +44,9 @@ fn main() -> ExitCode {
   let args = Args::parse();
   let run = || {
     let font = font::resolve(args.font)?;
+    if let Some(family) = &font.substitute {
+      eprintln!("activated: warning: font Segoe UI is not installed, drawing with {family}");
+    }
     let spec = Spec {
       title: args.title,
       body: args.body,
