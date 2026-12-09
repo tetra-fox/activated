@@ -17,9 +17,11 @@ pub fn mul_div(a: i32, b: i32, c: i32) -> i32 {
 }
 
 /// Returns the DPI Windows reports at a display scale given in 120ths.
+///
+/// Windows reports no less than 96, so scales below 100% count as 100%.
 pub fn dpi(scale_120: u32) -> i32 {
   let scale = i32::try_from(scale_120).expect("scale fits in i32");
-  mul_div(BASE_DPI, scale, 120)
+  mul_div(BASE_DPI, scale, 120).max(BASE_DPI)
 }
 
 /// Returns the em height in pixels of a font of `points` at `dpi`.
@@ -48,5 +50,7 @@ mod tests {
     assert_eq!(dpi(150), 120);
     assert_eq!(dpi(180), 144);
     assert_eq!(dpi(240), 192);
+    // 75% would be 72
+    assert_eq!(dpi(90), 96);
   }
 }
