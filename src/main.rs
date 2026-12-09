@@ -1,1 +1,60 @@
-fn main() {}
+//! The "Activate Windows" watermark as a Wayland overlay.
+
+mod font;
+mod render;
+mod text;
+mod watermark;
+mod wayland;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::Parser;
+
+use crate::render::Spec;
+
+/// Show the "Activate Windows" watermark over everything on screen
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+  /// Set the first line
+  #[arg(long, value_name = "TEXT", default_value = watermark::TITLE)]
+  title: String,
+
+  /// Set the second line
+  #[arg(long, value_name = "TEXT", default_value = watermark::BODY)]
+  body: String,
+
+  /// Draw with this font file
+  ///
+  /// Without it the Segoe UI family is looked up through fontconfig.
+  #[arg(long, value_name = "PATH")]
+  font: Option<PathBuf>,
+
+  /// Show on the output with this name, such as DP-1
+  ///
+  /// Without it the primary output is used where the compositor tells which
+  /// one that is, and the first output elsewhere.
+  #[arg(long, value_name = "NAME")]
+  output: Option<String>,
+}
+
+fn main() -> ExitCode {
+  let args = Args::parse();
+  let run = || {
+    let font = font::resolve(args.font)?;
+    let spec = Spec {
+      title: args.title,
+      body: args.body,
+      font,
+    };
+    wayland::run(spec, args.output)
+  };
+  match run() {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(error) => {
+      eprintln!("activated: {error:#}");
+      ExitCode::FAILURE
+    }
+  }
+}
