@@ -30,11 +30,9 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols_plasma::output_order::v1::client::kde_output_order_v1::KdeOutputOrderV1;
 use wayland_protocols_wlr::output_management::v1::client::zwlr_output_manager_v1::ZwlrOutputManagerV1;
 
-use super::cosmic::Primary;
-use super::hyprland;
-use super::kde::OutputOrder;
 use super::overlay::{self, Overlay, Parts};
 use super::scale::Scale;
+use super::sources::Sources;
 use crate::output::{self, Problem, Wanted};
 use crate::render::{Renderer, Slot, Spec, Target};
 use crate::watermark::position::Work;
@@ -66,13 +64,8 @@ pub struct App {
 
   renderer: Renderer,
   wanted: Wanted,
-  // the three below are fed by the handlers in the primary module
-  pub(super) order: OutputOrder,
-  /// Extends output heads with COSMIC's primary flag. Only on COSMIC.
-  pub(super) head_extender: Option<ZcosmicOutputManagerV1>,
-  pub(super) primary: Primary,
-  /// Whether a failed query of Hyprland's default monitor was reported.
-  hyprland_warned: bool,
+  /// Fed by the handlers in the primary module and by the Hyprland watcher.
+  pub(super) sources: Sources,
   /// False until the compositor's initial state has arrived.
   started: bool,
   /// One overlay for each output the watermark shows on.
@@ -136,10 +129,10 @@ impl App {
       pool,
       renderer: Renderer::new(spec, high_contrast)?,
       wanted,
-      order: OutputOrder::default(),
-      head_extender,
-      primary: Primary::default(),
-      hyprland_warned: false,
+      sources: Sources {
+        head_extender,
+        ..Sources::default()
+      },
       started: false,
       shown: Vec::new(),
       creation: Problem::default(),
@@ -177,7 +170,17 @@ impl App {
 
   /// Whether the primary output arrives through extended output heads.
   pub fn extends_heads(&self) -> bool {
-    self.head_extender.is_some()
+    self.sources.head_extender.is_some()
+  }
+
+  /// Records Hyprland's default monitor and moves the overlays when it is a
+  /// change.
+  pub fn set_default_monitor(&mut self, name: Option<String>) {
+    if self.sources.default_monitor != name {
+      self.sources.default_monitor = name;
+      let queue = self.queue.clone();
+      self.select(&queue, None);
+    }
   }
 
   /// Draws every overlay again when `high_contrast` is a change.
@@ -196,14 +199,9 @@ impl App {
     if !self.started {
       return;
     }
-    let default_monitor = self.default_monitor();
-    let ranking = [self.order.names(), self.primary.names(), &default_monitor]
-      .into_iter()
-      .find(|names| !names.is_empty())
-      .unwrap_or_default();
     let outputs = self.connected(removed);
     let names: Vec<Option<&str>> = outputs.iter().map(|(_, name)| name.as_deref()).collect();
-    let targets: Vec<&WlOutput> = output::pick(&names, ranking, &self.wanted)
+    let targets: Vec<&WlOutput> = output::pick(&names, self.sources.ranking(), &self.wanted)
       .into_iter()
       .map(|index| &outputs[index].0)
       .collect();
@@ -241,20 +239,6 @@ impl App {
       .shown
       .iter()
       .position(|shown| shown.overlay.is_root(surface))
-  }
-
-  /// Returns Hyprland's default monitor as a ranking. Empty elsewhere.
-  fn default_monitor(&mut self) -> Vec<String> {
-    match hyprland::default_monitor() {
-      Ok(name) => name.into_iter().collect(),
-      Err(error) => {
-        if !self.hyprland_warned {
-          eprintln!("activated: warning: cannot ask Hyprland for its default monitor: {error:#}");
-          self.hyprland_warned = true;
-        }
-        Vec::new()
-      }
-    }
   }
 
   fn create_overlay(&self, handle: &QueueHandle<App>, output: &WlOutput) -> Result<Overlay> {

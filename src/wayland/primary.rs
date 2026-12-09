@@ -29,7 +29,7 @@ impl Dispatch<KdeOutputOrderV1, ()> for App {
     _: &Connection,
     handle: &QueueHandle<App>,
   ) {
-    if app.order.handle(event) {
+    if app.sources.order.handle(event) {
       app.select(handle, None);
     }
   }
@@ -46,12 +46,12 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for App {
   ) {
     match event {
       zwlr_output_manager_v1::Event::Head { head } => {
-        if let Some(extender) = &app.head_extender {
+        if let Some(extender) = &app.sources.head_extender {
           extender.get_head(&head, handle, head.id().protocol_id());
         }
       }
       zwlr_output_manager_v1::Event::Done { .. } => {
-        let changed = app.primary.done();
+        let changed = app.sources.heads.done();
         if changed {
           app.select(handle, None);
         }
@@ -77,8 +77,8 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for App {
   ) {
     let id = head.id().protocol_id();
     match event {
-      zwlr_output_head_v1::Event::Name { name } => app.primary.name(id, name),
-      zwlr_output_head_v1::Event::Finished => app.primary.removed(id),
+      zwlr_output_head_v1::Event::Name { name } => app.sources.heads.name(id, name),
+      zwlr_output_head_v1::Event::Finished => app.sources.heads.removed(id),
       // modes, position and the rest do not decide which output is primary
       _ => {}
     }
@@ -100,7 +100,7 @@ impl Dispatch<ZcosmicOutputHeadV1, u32> for App {
     _: &QueueHandle<App>,
   ) {
     if let zcosmic_output_head_v1::Event::XwaylandPrimary { state } = event {
-      app.primary.primary(id, state != 0);
+      app.sources.heads.primary(id, state != 0);
     }
   }
 }

@@ -4,13 +4,25 @@
 //! the monitor a session starts on, the closest setting it has.
 
 use std::env;
-use std::io::{Read, Write};
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use smithay_client_toolkit::reexports::calloop::channel::Sender;
+
+/// Socket that answers requests.
+const CONTROL: &str = ".socket.sock";
+
+/// Socket that Hyprland writes its events to, one to a line.
+const EVENTS: &str = ".socket2.sock";
+
+/// Start of the event line for a configuration that was read again.
+const RELOADED: &str = "configreloaded>>";
 
 /// Request for the option as JSON.
 const REQUEST: &[u8] = b"j/getoption cursor:default_monitor";
@@ -34,23 +46,69 @@ struct Reply {
 /// Fails when the session is Hyprland and its socket cannot be reached or
 /// replies with something other than the option.
 pub fn default_monitor() -> Result<Option<String>> {
-  let Some(signature) = env::var_os("HYPRLAND_INSTANCE_SIGNATURE") else {
+  let Some(signature) = signature() else {
     return Ok(None);
   };
-  let runtime = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
-  let path = PathBuf::from(runtime)
-    .join("hypr")
-    .join(signature)
-    .join(".socket.sock");
-
-  let mut socket =
-    UnixStream::connect(&path).with_context(|| format!("cannot connect to {}", path.display()))?;
+  let mut socket = connect(&signature, CONTROL)?;
   socket.set_read_timeout(Some(TIMEOUT))?;
   socket.set_write_timeout(Some(TIMEOUT))?;
   socket.write_all(REQUEST)?;
   let mut reply = String::new();
   socket.read_to_string(&mut reply)?;
   parse(&reply)
+}
+
+/// Starts a thread that sends the default monitor whenever Hyprland has read
+/// its configuration again. Does nothing when the session is not Hyprland.
+///
+/// # Errors
+///
+/// Fails when the thread cannot be started.
+pub fn watch(sender: Sender<Option<String>>) -> Result<()> {
+  let Some(signature) = signature() else {
+    return Ok(());
+  };
+  // the thread is never joined. it ends with the process, with Hyprland, or
+  // when the receiving side is gone
+  thread::Builder::new()
+    .name("hyprland".to_owned())
+    .spawn(move || {
+      if let Err(error) = follow(&signature, &sender) {
+        eprintln!("activated: warning: no longer following Hyprland's default monitor: {error:#}");
+      }
+    })
+    .context("cannot start the Hyprland thread")?;
+  Ok(())
+}
+
+fn follow(signature: &OsString, sender: &Sender<Option<String>>) -> Result<()> {
+  // no timeout: events come whenever something happens
+  let events = BufReader::new(connect(signature, EVENTS)?);
+  for line in events.lines() {
+    if is_reload(&line?) && sender.send(default_monitor()?).is_err() {
+      break;
+    }
+  }
+  Ok(())
+}
+
+/// Whether an event line says the configuration was read again.
+fn is_reload(line: &str) -> bool {
+  line.starts_with(RELOADED)
+}
+
+/// The instance of Hyprland this session runs on, if it is one.
+fn signature() -> Option<OsString> {
+  env::var_os("HYPRLAND_INSTANCE_SIGNATURE")
+}
+
+fn connect(signature: &OsString, socket: &str) -> Result<UnixStream> {
+  let runtime = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+  let path = PathBuf::from(runtime)
+    .join("hypr")
+    .join(signature)
+    .join(socket);
+  UnixStream::connect(&path).with_context(|| format!("cannot connect to {}", path.display()))
 }
 
 fn parse(reply: &str) -> Result<Option<String>> {
@@ -62,6 +120,13 @@ fn parse(reply: &str) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_a_reload_event_asks_again() {
+    assert!(is_reload("configreloaded>>"));
+    assert!(!is_reload("monitoradded>>DP-2"));
+    assert!(!is_reload("activewindow>>kitty,configreloaded>>"));
+  }
 
   #[test]
   fn a_set_option_names_the_monitor() {

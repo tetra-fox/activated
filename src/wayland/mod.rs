@@ -8,6 +8,7 @@ mod kde;
 mod overlay;
 mod primary;
 mod scale;
+mod sources;
 
 use anyhow::{Context, Result, anyhow};
 use smithay_client_toolkit::reexports::calloop::EventLoop;
@@ -57,11 +58,30 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
     // the primary output arrives one round later
     queue.roundtrip(&mut app)?;
   }
+  // read before the overlays are made, so the watermark does not start on
+  // one monitor and move to another
+  match hyprland::default_monitor() {
+    Ok(name) => app.set_default_monitor(name),
+    Err(error) => {
+      eprintln!("activated: warning: cannot ask Hyprland for its default monitor: {error:#}");
+    }
+  }
   app.start(&handle);
 
   WaylandSource::new(connection, queue)
     .insert(sources.clone())
     .map_err(|error| anyhow!("cannot watch the compositor connection: {error}"))?;
+  let (sender, receiver) = channel::channel();
+  sources
+    .insert_source(receiver, |event, (), app: &mut App| {
+      // the other event is the end of the thread, which leaves the last
+      // monitor in place
+      if let Event::Msg(name) = event {
+        app.set_default_monitor(name);
+      }
+    })
+    .map_err(|error| anyhow!("cannot watch Hyprland's default monitor: {error}"))?;
+  hyprland::watch(sender)?;
   if high_contrast.is_none() {
     let (sender, receiver) = channel::channel();
     sources
