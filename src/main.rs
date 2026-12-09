@@ -49,6 +49,12 @@ struct Args {
   #[arg(long, value_name = "PATH")]
   font: Option<PathBuf>,
 
+  /// Pick the font with this number from a font file that holds several
+  ///
+  /// A collection such as a .ttc file counts its fonts from 0.
+  #[arg(long, value_name = "N", default_value_t = 0, requires = "font")]
+  font_index: u16,
+
   /// Show on the outputs with these names, such as DP-1,HDMI-A-1
   ///
   /// The name all stands for every output. Without the option the primary
@@ -85,7 +91,7 @@ impl HighContrast {
 fn main() -> ExitCode {
   let args = Args::parse();
   let run = || {
-    let font = font::resolve(args.font)?;
+    let font = font::resolve(args.font, args.font_index)?;
     if let Some(family) = &font.substitute {
       eprintln!("activated: warning: font Segoe UI is not installed, drawing with {family}");
     }

@@ -51,7 +51,7 @@ impl Shaper {
     let data =
       std::fs::read(path).with_context(|| format!("cannot read font {}", path.display()))?;
     let font = harfrust::Font::new(data, u32::try_from(index)?)
-      .with_context(|| format!("cannot shape with font {}", path.display()))?;
+      .with_context(|| format!("{} holds no font numbered {index}", path.display()))?;
     Ok(Shaper { font })
   }
 

@@ -28,19 +28,19 @@ pub struct FontFile {
   pub substitute: Option<String>,
 }
 
-/// Returns the font to draw with: `path` when given, else Segoe UI from the
-/// system's fonts.
+/// Returns the font to draw with: the font numbered `index` in the file at
+/// `path` when a path is given, else Segoe UI from the system's fonts.
 ///
 /// # Errors
 ///
 /// Fails when the system's fonts cannot be searched or hold no font at all.
 /// Without Segoe UI the result is the system's default font, named
 /// in [`FontFile::substitute`].
-pub fn resolve(path: Option<PathBuf>) -> Result<FontFile> {
+pub fn resolve(path: Option<PathBuf>, index: u16) -> Result<FontFile> {
   match path {
     Some(path) => Ok(FontFile {
       path,
-      index: 0,
+      index: isize::try_from(index)?,
       substitute: None,
     }),
     None => system::lookup(FAMILY),

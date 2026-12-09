@@ -17,6 +17,7 @@
     ++ flag "title" cfg.title
     ++ flag "body" cfg.body
     ++ flag "font" cfg.font
+    ++ flag "font-index" cfg.fontIndex
     ++ lib.optionals (cfg.output != []) ["--output" (lib.concatStringsSep "," cfg.output)]
     ++ flag "high-contrast" cfg.highContrast;
 
@@ -55,6 +56,16 @@ in {
       description = ''
         The font file to draw with. When null the Segoe UI family is looked up among the
         system's fonts, and the system's default font is used when Segoe UI is not installed.
+      '';
+    };
+
+    fontIndex = mkOption {
+      type = types.nullOr types.ints.u16;
+      default = null;
+      example = 1;
+      description = ''
+        The number of the font inside `font` when that file holds several, as a `.ttc` does.
+        They count from 0, which is also what null gives.
       '';
     };
 
