@@ -12,7 +12,7 @@
     cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
 
     nativeDeps = pkgs: [pkgs.pkg-config];
-    deps = pkgs: [pkgs.freetype pkgs.fontconfig pkgs.wayland];
+    deps = pkgs: [pkgs.freetype pkgs.fontconfig];
   in {
     packages = eachSystem (pkgs: {
       default = pkgs.rustPlatform.buildRustPackage {
