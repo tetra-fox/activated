@@ -30,9 +30,8 @@ pub fn run(spec: Spec, output: Option<String>) -> Result<()> {
   let handle = queue.handle();
   let mut app = App::new(&globals, &handle, spec, output)?;
 
-  // the first round trip delivers the globals' own events, the second the
-  // details of the outputs they announced
-  queue.roundtrip(&mut app)?;
+  // delivers the events of the objects bound in App::new: the details of
+  // every output and the output order
   queue.roundtrip(&mut app)?;
   app.start(&handle);
 
