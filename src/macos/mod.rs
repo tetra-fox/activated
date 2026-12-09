@@ -4,16 +4,18 @@ mod geometry;
 mod overlay;
 
 use std::cell::RefCell;
+use std::ptr::NonNull;
 
 use anyhow::{Context, Result, anyhow};
+use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
   NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSScreen, NSWorkspace,
   NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSOperationQueue};
 
 use crate::output::{self, Problem, Wanted};
 use crate::render::{Renderer, Slot, Spec};
@@ -146,19 +148,6 @@ define_class!(
       self.ivars().borrow_mut().redraw(mtm);
     }
   }
-
-  impl Delegate {
-    // sent when one of the display options in the Accessibility settings
-    // changes, of which the contrast is one
-    #[unsafe(method(displayOptionsChanged:))]
-    fn display_options_changed(&self, _: &NSNotification) {
-      let mtm = self.mtm();
-      let mut app = self.ivars().borrow_mut();
-      if app.renderer.set_high_contrast(system_contrast()) {
-        app.redraw(mtm);
-      }
-    }
-  }
 );
 
 impl Delegate {
@@ -167,6 +156,28 @@ impl Delegate {
     // SAFETY: NSObject's init takes no arguments and returns the receiver
     unsafe { msg_send![super(this), init] }
   }
+
+  /// Draws every window again when the contrast setting is a change.
+  fn display_options_changed(&self) {
+    let mtm = self.mtm();
+    let mut app = self.ivars().borrow_mut();
+    if app.renderer.set_high_contrast(system_contrast()) {
+      app.redraw(mtm);
+    }
+  }
+}
+
+/// Hands a change of the display options in the Accessibility settings, of
+/// which the contrast is one, to the application's delegate.
+fn display_options_changed(_: NonNull<NSNotification>) {
+  let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
+  let delegate = NSApplication::sharedApplication(mtm)
+    .delegate()
+    .expect("the delegate is set before the application runs");
+  AsRef::<AnyObject>::as_ref(&*delegate)
+    .downcast_ref::<Delegate>()
+    .expect("the application's delegate is a Delegate")
+    .display_options_changed();
 }
 
 /// Shows `spec` as an overlay until the session ends.
@@ -198,20 +209,23 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
 
   let delegate = Delegate::new(mtm, app);
   application.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-  if high_contrast.is_none() {
-    // SAFETY: the delegate has a method of that name that takes the
-    // notification, and the notification's object is not looked at
+  // the token is held for as long as the application runs
+  let _observer = high_contrast.is_none().then(|| {
+    let block = RcBlock::new(display_options_changed);
+    // SAFETY: no object is given to match, the main queue runs the block on
+    // the main thread, and the block captures nothing, so it may be sent to
+    // any thread
     unsafe {
       NSWorkspace::sharedWorkspace()
         .notificationCenter()
-        .addObserver_selector_name_object(
-          &delegate,
-          sel!(displayOptionsChanged:),
+        .addObserverForName_object_queue_usingBlock(
           Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
           None,
-        );
+          Some(&NSOperationQueue::mainQueue()),
+          &block,
+        )
     }
-  }
+  });
   // nothing here stops the application, so this returns when the system does
   application.run();
   Err(anyhow!("application stopped"))
