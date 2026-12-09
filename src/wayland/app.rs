@@ -331,6 +331,8 @@ impl App {
   fn try_redraw(&mut self, index: usize) -> Result<()> {
     let Shown { overlay, slot, .. } = &mut self.shown[index];
     let Some(work) = overlay.work_area()? else {
+      // the commit also applies a configure that took the work area away
+      overlay.hide();
       return Ok(());
     };
     let target = Target {
