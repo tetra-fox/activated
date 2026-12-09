@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # `just ci` in two halves. lint and test run on a runner per backend, since each one compiles
+  # only its own
+  ci:
+    strategy:
+      fail-fast: false
+      matrix:
+        runs-on: [ubuntu-latest, macos-latest]
+    uses: tetra-fox/ci/.github/workflows/check.yml@main
+    with:
+      recipe: lint test
+      runs-on: ${{ matrix.runs-on }}
+
+  # the flake-check half, which also puts main's package in the binary cache
+  package:
+    uses: tetra-fox/ci/.github/workflows/nix-package.yml@main
+    secrets:
+      cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}

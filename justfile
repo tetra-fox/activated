@@ -13,5 +13,5 @@ flake-check:
     nix flake check -L
     nix build --no-link -L .#default
 
-# the gate for every push
+# the gate for every push; ci.yml runs its halves side by side
 ci: lint test flake-check
