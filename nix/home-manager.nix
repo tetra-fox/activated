@@ -93,6 +93,14 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        # the binary takes --font-index only next to --font
+        assertion = cfg.fontIndex == null || cfg.font != null;
+        message = "services.activated.fontIndex needs services.activated.font to be set";
+      }
+    ];
+
     systemd.user.services.activated = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       Unit = {
         Description = "Activate Windows watermark";
