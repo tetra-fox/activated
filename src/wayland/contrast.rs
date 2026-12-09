@@ -19,6 +19,18 @@ const KEY: &str = "contrast";
 /// Value of the preference that asks for more contrast.
 const HIGH: u32 = 1;
 
+/// Errors a desktop answers with when it has no contrast preference to give:
+/// no portal on the bus, a portal without settings, one too old for
+/// `ReadOne`, or one that does not know the key.
+const NO_SETTING: [&str; 6] = [
+  "org.freedesktop.DBus.Error.ServiceUnknown",
+  "org.freedesktop.DBus.Error.NameHasNoOwner",
+  "org.freedesktop.DBus.Error.UnknownObject",
+  "org.freedesktop.DBus.Error.UnknownInterface",
+  "org.freedesktop.DBus.Error.UnknownMethod",
+  "org.freedesktop.portal.Error.NotFound",
+];
+
 #[zbus::proxy(
   interface = "org.freedesktop.portal.Settings",
   default_service = "org.freedesktop.portal.Desktop",
@@ -34,7 +46,9 @@ trait Settings {
 /// Starts a thread that sends whether the desktop asks for high contrast:
 /// once when it knows, and again on every change.
 ///
-/// Nothing is sent on a desktop without the portal or without the setting.
+/// Nothing is sent on a desktop without a session bus, the portal or the
+/// setting, which leaves the watermark as it is without the option. Any other
+/// failure is printed as a warning.
 ///
 /// # Errors
 ///
@@ -45,22 +59,28 @@ pub fn watch(sender: Sender<bool>) -> Result<()> {
   thread::Builder::new()
     .name("contrast".to_owned())
     .spawn(move || {
-      // a desktop without a session bus, the portal or the setting has no
-      // preference to follow, which is an ordinary state and leaves the
-      // watermark as it is without the option
-      let _ = zbus::block_on(follow(&sender));
+      if let Err(error) = zbus::block_on(follow(&sender)) {
+        eprintln!("activated: warning: cannot follow the desktop's contrast setting: {error}");
+      }
     })
     .context("cannot start the contrast thread")?;
   Ok(())
 }
 
 async fn follow(sender: &Sender<bool>) -> zbus::Result<()> {
-  let connection = zbus::Connection::session().await?;
+  // a session without a bus has no desktop settings, an ordinary state
+  let Ok(connection) = zbus::Connection::session().await else {
+    return Ok(());
+  };
   let settings = SettingsProxy::new(&connection).await?;
   // subscribed before the first read, so a change in between is not lost
   let mut changes = settings.receive_setting_changed().await?;
 
-  let value = settings.read_one(NAMESPACE, KEY).await?;
+  let value = match settings.read_one(NAMESPACE, KEY).await {
+    Ok(value) => value,
+    Err(error) if has_no_setting(&error) => return Ok(()),
+    Err(error) => return Err(error),
+  };
   if sender.send(is_high(&value)).is_err() {
     return Ok(());
   }
@@ -74,6 +94,11 @@ async fn follow(sender: &Sender<bool>) -> zbus::Result<()> {
     }
   }
   Ok(())
+}
+
+/// Whether `error` says that the desktop has no contrast preference.
+fn has_no_setting(error: &zbus::Error) -> bool {
+  matches!(error, zbus::Error::MethodError(name, ..) if NO_SETTING.contains(&name.as_str()))
 }
 
 /// Whether a value of the contrast preference asks for more contrast.
