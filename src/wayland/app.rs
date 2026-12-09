@@ -71,15 +71,16 @@ pub struct App {
   started: bool,
   /// One overlay for each output the watermark shows on.
   shown: Vec<Shown>,
-  /// The problem last met while putting an overlay on an output.
-  creation: Problem,
+  /// The problem last met while putting an overlay on each connected output.
+  creation: Vec<(WlOutput, Problem)>,
   queue: QueueHandle<App>,
   event_loop: LoopHandle<'static, App>,
   /// Whether a retry after a closed overlay is already on its way.
   retrying: bool,
   /// Outputs whose overlay the compositor closed since the last retry.
   closed: Vec<WlOutput>,
-  /// The closing last warned about, so that one a second is printed once.
+  /// The closings last warned about, so that the same ones each second are
+  /// printed once.
   closing: Problem,
 }
 
@@ -140,7 +141,7 @@ impl App {
       },
       started: false,
       shown: Vec::new(),
-      creation: Problem::default(),
+      creation: Vec::new(),
       queue: handle.clone(),
       event_loop,
       retrying: false,
@@ -212,6 +213,9 @@ impl App {
       .map(|index| &outputs[index].0)
       .collect();
 
+    self
+      .creation
+      .retain(|(output, _)| outputs.iter().any(|(other, _)| other == output));
     // the overlays that leave go first, so their surfaces are gone before new
     // ones appear
     self
@@ -228,7 +232,14 @@ impl App {
       // an output that cannot take an overlay is left out. the others keep theirs
       let created = self.create_overlay(output);
       let name = name_of(&self.outputs, output);
-      self.creation.report(&name, &created);
+      let index = match self.creation.iter().position(|(other, _)| other == output) {
+        Some(index) => index,
+        None => {
+          self.creation.push((output.clone(), Problem::default()));
+          self.creation.len() - 1
+        }
+      };
+      self.creation[index].1.report(&name, &created);
       if let Ok(overlay) = created {
         self.shown.push(Shown {
           overlay,
@@ -242,16 +253,14 @@ impl App {
   /// Warns about overlays the compositor closed on outputs that are still
   /// there, which a rule of the compositor may do again every time.
   fn warn_closed(&mut self) {
-    let connected = self.connected(None);
-    for output in std::mem::take(&mut self.closed) {
-      let Some((_, name)) = connected.iter().find(|(other, _)| *other == output) else {
-        continue;
-      };
-      let name = name.as_deref().unwrap_or("an output without a name");
-      let message = format!("the compositor closed the watermark on {name}, putting it back");
-      if let Some(message) = self.closing.note(Some(message)) {
-        eprintln!("activated: warning: {message}");
-      }
+    let names = std::mem::take(&mut self.closed)
+      .into_iter()
+      // the output state forgets an output once it is destroyed
+      .filter(|output| self.outputs.info(output).is_some())
+      .map(|output| name_of(&self.outputs, &output))
+      .collect();
+    if let Some(message) = self.closing.note(closing_message(names)) {
+      eprintln!("activated: warning: {message}");
     }
   }
 
@@ -337,6 +346,20 @@ impl App {
     let frame = self.renderer.frame(slot, &target)?;
     overlay.present(&mut self.pool, &frame, work.logical)
   }
+}
+
+/// Returns the warning for overlays closed on the outputs called `names`, the
+/// same for the same outputs in any order. `None` for no output.
+fn closing_message(mut names: Vec<String>) -> Option<String> {
+  if names.is_empty() {
+    return None;
+  }
+  names.sort();
+  names.dedup();
+  let names = names.join(", ");
+  Some(format!(
+    "the compositor closed the watermark, putting it back on {names}"
+  ))
 }
 
 /// Returns the name of `output` for a message.
@@ -518,3 +541,18 @@ delegate_noop!(App: WpViewport);
 delegate_noop!(App: WpFractionalScaleManagerV1);
 delegate_registry!(App);
 delegate_dispatch2!(App);
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn closings_on_the_same_outputs_are_one_message() {
+    let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+    assert_eq!(
+      closing_message(names(&["HDMI-A-1", "DP-1"])),
+      closing_message(names(&["DP-1", "HDMI-A-1"]))
+    );
+    assert_eq!(closing_message(Vec::new()), None);
+  }
+}
