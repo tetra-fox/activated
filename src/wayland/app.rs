@@ -42,9 +42,9 @@ use wayland_protocols_wlr::output_management::v1::client::zwlr_output_mode_v1::Z
 use super::cosmic::Primary;
 use super::hyprland;
 use super::kde::OutputOrder;
-use super::output;
 use super::overlay::{self, Overlay, Parts};
 use super::scale::Scale;
+use crate::output;
 use crate::render::{Cache, Spec, Target};
 
 /// Namespace of the layer surface, for compositor rules.
@@ -141,7 +141,7 @@ impl App {
     if self.overlay.is_none()
       && let Some(wanted) = &self.wanted
     {
-      eprintln!("activated: output {wanted} is not connected, waiting for it");
+      output::warn_missing(wanted);
     }
   }
 

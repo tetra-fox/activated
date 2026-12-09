@@ -15,6 +15,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint};
 
+use crate::output;
 use crate::render::{Cache, Spec};
 use geometry::Screen;
 use overlay::Overlay;
@@ -31,11 +32,15 @@ impl App {
   /// Returns the screen to show on: the one named `wanted`, else the primary
   /// one, which AppKit lists first.
   fn screen(&self, mtm: MainThreadMarker) -> Option<Retained<NSScreen>> {
-    let mut screens = NSScreen::screens(mtm).into_iter();
-    match &self.wanted {
-      Some(wanted) => screens.find(|screen| screen.localizedName().to_string() == *wanted),
-      None => screens.next(),
-    }
+    let screens: Vec<Retained<NSScreen>> = NSScreen::screens(mtm).into_iter().collect();
+    let names: Vec<String> = screens
+      .iter()
+      .map(|screen| screen.localizedName().to_string())
+      .collect();
+    let names: Vec<Option<&str>> = names.iter().map(|name| Some(name.as_str())).collect();
+    // no ranking: the first screen listed is the primary one
+    let index = output::pick(&names, &[], self.wanted.as_deref())?;
+    screens.into_iter().nth(index)
   }
 
   /// Renders for the screen as it is now and shows the result there. Without
@@ -144,7 +149,7 @@ pub fn run(spec: Spec, output: Option<String>) -> Result<()> {
   if let Some(wanted) = &app.wanted
     && app.screen(mtm).is_none()
   {
-    eprintln!("activated: output {wanted} is not connected, waiting for it");
+    output::warn_missing(wanted);
   }
   app.redraw(mtm)?;
 

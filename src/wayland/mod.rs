@@ -4,7 +4,6 @@ mod app;
 mod cosmic;
 mod hyprland;
 mod kde;
-mod output;
 mod overlay;
 mod scale;
 

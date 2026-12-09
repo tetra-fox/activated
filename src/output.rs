@@ -2,10 +2,10 @@
 
 /// Returns the index of the output to show on, or `None` when it is absent.
 ///
-/// `names` holds the name of each advertised output, in the order the
-/// compositor advertised them. `order` is the compositor's own ranking with the
-/// primary output first, empty when it has none. `wanted` is the name the user
-/// asked for and wins over both.
+/// `names` holds the name of each connected output, in the order the system
+/// lists them. `order` is the system's own ranking with the primary output
+/// first, empty when it has none. `wanted` is the name the user asked for and
+/// wins over both.
 pub fn pick(names: &[Option<&str>], order: &[String], wanted: Option<&str>) -> Option<usize> {
   let find = |name: &str| names.iter().position(|&candidate| candidate == Some(name));
   match wanted {
@@ -15,6 +15,11 @@ pub fn pick(names: &[Option<&str>], order: &[String], wanted: Option<&str>) -> O
       .find_map(|name| find(name))
       .or(if names.is_empty() { None } else { Some(0) }),
   }
+}
+
+/// Tells the user that the output they asked for is not there yet.
+pub fn warn_missing(wanted: &str) {
+  eprintln!("activated: output {wanted} is not connected, waiting for it");
 }
 
 #[cfg(test)]

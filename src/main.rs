@@ -1,6 +1,7 @@
 //! The "Activate Windows" watermark as an overlay above every window.
 
 mod font;
+mod output;
 mod render;
 mod text;
 mod watermark;
