@@ -1,4 +1,4 @@
-//! The Wayland backend: a click-through layer-shell overlay on one output.
+//! The Wayland backend: a click-through layer-shell overlay on each chosen output.
 
 mod app;
 mod contrast;

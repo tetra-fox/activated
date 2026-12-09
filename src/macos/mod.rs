@@ -1,4 +1,4 @@
-//! The macOS backend: a click-through borderless window on one screen.
+//! The macOS backend: a click-through borderless window on each chosen screen.
 
 mod geometry;
 mod overlay;
