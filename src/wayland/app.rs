@@ -28,7 +28,7 @@ use wayland_protocols_plasma::output_order::v1::client::kde_output_order_v1::{
 
 use super::kde::OutputOrder;
 use super::output;
-use super::overlay::{Overlay, Parts};
+use super::overlay::{self, Frame, Overlay, Parts};
 use super::scale::Scale;
 use crate::render::{self, Spec};
 use crate::watermark::blend::Bitmap;
@@ -119,7 +119,7 @@ impl App {
   /// Creates the overlay once the compositor's initial state is known.
   pub fn start(&mut self, handle: &QueueHandle<App>) {
     self.started = true;
-    self.select(handle);
+    self.select(handle, None);
     if self.overlay.is_none()
       && let Some(wanted) = &self.wanted
     {
@@ -133,11 +133,18 @@ impl App {
   }
 
   /// Moves the overlay to the output it belongs on, if that changed.
-  fn select(&mut self, handle: &QueueHandle<App>) {
+  ///
+  /// `removed` is an output that is going away. It is still listed while its
+  /// removal is being handled.
+  fn select(&mut self, handle: &QueueHandle<App>, removed: Option<&WlOutput>) {
     if !self.started {
       return;
     }
-    let outputs: Vec<WlOutput> = self.outputs.outputs().collect();
+    let outputs: Vec<WlOutput> = self
+      .outputs
+      .outputs()
+      .filter(|output| Some(output) != removed)
+      .collect();
     let infos: Vec<_> = outputs
       .iter()
       .map(|output| self.outputs.info(output))
@@ -152,10 +159,23 @@ impl App {
     if self.overlay.as_ref().map(Overlay::output) == target {
       return;
     }
-    self.overlay = target.map(|output| self.create_overlay(handle, output));
+    // the old overlay goes first, so its surfaces are gone before new ones appear
+    self.overlay = None;
+    if let Some(output) = target {
+      match self.create_overlay(handle, output) {
+        Ok(overlay) => self.overlay = Some(overlay),
+        Err(error) => self.failure = Some(error),
+      }
+    }
   }
 
-  fn create_overlay(&self, handle: &QueueHandle<App>, output: &WlOutput) -> Overlay {
+  fn create_overlay(&self, handle: &QueueHandle<App>, output: &WlOutput) -> Result<Overlay> {
+    let factor = self
+      .outputs
+      .info(output)
+      .map_or(1, |info| info.scale_factor);
+    let scale = Scale::from_factor(factor)
+      .with_context(|| format!("compositor sent a scale factor of {factor}"))?;
     let surface = self.compositor.create_surface(handle);
     let layer = self.layer_shell.create_layer_surface(
       handle,
@@ -178,14 +198,8 @@ impl App {
       output: output.clone(),
       layer,
     };
-    let factor = self
-      .outputs
-      .info(output)
-      .map_or(1, |info| info.scale_factor);
-    // wl_output.scale is at least 1
-    let scale = Scale::from_factor(factor).expect("output scale is positive");
     let empty = Region::new(&self.compositor).expect("wl_compositor is bound");
-    Overlay::new(parts, empty.wl_region(), scale)
+    Ok(Overlay::new(parts, empty.wl_region(), scale))
   }
 
   /// Renders for the overlay's current scale and work area and shows the result.
@@ -199,7 +213,7 @@ impl App {
     let Some(overlay) = &self.overlay else {
       return Ok(());
     };
-    let Some(work) = overlay.work_area() else {
+    let Some(work) = overlay.work_area()? else {
       return Ok(());
     };
     let dpi = units::dpi(overlay.scale().as_120ths());
@@ -218,7 +232,12 @@ impl App {
       i32::try_from(bitmap.width())?,
       i32::try_from(bitmap.height())?,
     );
-    overlay.present(&mut self.pool, bitmap, position::origin(work, size))
+    let frame = Frame {
+      bitmap,
+      size,
+      origin: position::origin(work.physical, size),
+    };
+    overlay.present(&mut self.pool, &frame, work.logical)
   }
 
   /// Returns the width of `output` in physical pixels as it is oriented.
@@ -242,8 +261,8 @@ impl App {
 
 impl LayerShellHandler for App {
   fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-    // the compositor closes the surface when its output goes away. the next
-    // output event selects where to show again
+    // the compositor closes the surface when its output goes away. the
+    // removal of that output selects where to show again
     self.overlay = None;
   }
 
@@ -259,12 +278,12 @@ impl LayerShellHandler for App {
       return;
     };
     let (width, height) = configure.new_size;
-    match (i32::try_from(width), i32::try_from(height)) {
-      (Ok(width), Ok(height)) => {
-        overlay.set_work_area((width, height));
+    match overlay::work_area_size(width, height) {
+      Ok(size) => {
+        overlay.set_work_area(size);
         self.redraw();
       }
-      _ => self.failure = Some(anyhow!("compositor sent a work area of {width}x{height}")),
+      Err(error) => self.failure = Some(error),
     }
   }
 }
@@ -315,11 +334,11 @@ impl OutputHandler for App {
   }
 
   fn new_output(&mut self, _: &Connection, handle: &QueueHandle<Self>, _: WlOutput) {
-    self.select(handle);
+    self.select(handle, None);
   }
 
   fn update_output(&mut self, _: &Connection, handle: &QueueHandle<Self>, output: WlOutput) {
-    self.select(handle);
+    self.select(handle, None);
     // a new mode or rotation changes the width the text wraps at
     if self
       .overlay
@@ -331,14 +350,7 @@ impl OutputHandler for App {
   }
 
   fn output_destroyed(&mut self, _: &Connection, handle: &QueueHandle<Self>, output: WlOutput) {
-    if self
-      .overlay
-      .as_ref()
-      .is_some_and(|overlay| overlay.output() == &output)
-    {
-      self.overlay = None;
-    }
-    self.select(handle);
+    self.select(handle, Some(&output));
   }
 }
 
@@ -390,7 +402,7 @@ impl Dispatch<KdeOutputOrderV1, ()> for App {
     handle: &QueueHandle<App>,
   ) {
     if app.order.handle(event) {
-      app.select(handle);
+      app.select(handle, None);
     }
   }
 }

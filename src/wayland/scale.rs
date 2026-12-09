@@ -1,63 +1,69 @@
 //! Display scale, and placement of physical pixels on Wayland's logical grid.
 
 /// Denominator of a scale, as `wp_fractional_scale_v1` sends it.
-const DENOMINATOR: i32 = 120;
+const DENOMINATOR: i64 = 120;
 
 /// A display scale in 120ths: 120 is 100%, 180 is 150%.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Scale(i32);
+pub struct Scale(u32);
 
 impl Scale {
-  /// Returns the scale for a numerator in 120ths, or `None` when it is zero or too large.
+  /// Returns the scale for a numerator in 120ths, or `None` when it is zero.
   pub fn from_120ths(numerator: u32) -> Option<Scale> {
-    i32::try_from(numerator)
-      .ok()
-      .filter(|&numerator| numerator > 0)
-      .map(Scale)
+    (numerator > 0).then_some(Scale(numerator))
   }
 
-  /// Returns the scale for a whole factor, or `None` when it is not positive.
+  /// Returns the scale for a whole factor, or `None` when it is not positive
+  /// or its numerator does not fit.
   pub fn from_factor(factor: i32) -> Option<Scale> {
-    factor
-      .checked_mul(DENOMINATOR)
-      .filter(|&numerator| numerator > 0)
-      .map(Scale)
+    let numerator = i64::from(factor).checked_mul(DENOMINATOR)?;
+    u32::try_from(numerator).ok().and_then(Scale::from_120ths)
   }
 
   /// The numerator in 120ths.
   pub fn as_120ths(self) -> u32 {
-    self.0.unsigned_abs()
+    self.0
   }
 
-  /// Converts a logical length to physical pixels, rounding half up.
-  pub fn to_physical(self, logical: i32) -> i32 {
-    (logical * self.0 + DENOMINATOR / 2).div_euclid(DENOMINATOR)
+  fn numerator(self) -> i64 {
+    i64::from(self.0)
+  }
+
+  /// Converts a logical length to physical pixels, rounding half up. Returns
+  /// `None` when the result does not fit.
+  pub fn to_physical(self, logical: i32) -> Option<i32> {
+    let physical =
+      (i64::from(logical) * self.numerator() + DENOMINATOR / 2).div_euclid(DENOMINATOR);
+    i32::try_from(physical).ok()
   }
 
   /// Logical distance between neighbouring positions that fall on a whole physical pixel.
-  fn step(self) -> i32 {
-    DENOMINATOR / gcd(self.0, DENOMINATOR)
+  fn step(self) -> i64 {
+    DENOMINATOR / gcd(self.numerator(), DENOMINATOR)
   }
+
+  // the snap functions take values that came from an i32 and a numerator from
+  // a u32, so every product stays far inside an i64
 
   /// Returns the last logical position at or before `physical` that falls on a
   /// whole physical pixel, and that pixel.
-  fn snap_down(self, physical: i32) -> (i32, i32) {
-    let logical = (physical * DENOMINATOR).div_euclid(self.0);
+  fn snap_down(self, physical: i64) -> (i64, i64) {
+    let logical = (physical * DENOMINATOR).div_euclid(self.numerator());
     let logical = logical - logical.rem_euclid(self.step());
-    (logical, logical * self.0 / DENOMINATOR)
+    (logical, logical * self.numerator() / DENOMINATOR)
   }
 
   /// Returns the first logical position at or after `physical` that falls on a
   /// whole physical pixel, and that pixel.
-  fn snap_up(self, physical: i32) -> (i32, i32) {
+  fn snap_up(self, physical: i64) -> (i64, i64) {
     let step = self.step();
-    let logical = (physical * DENOMINATOR + self.0 - 1).div_euclid(self.0);
+    let logical = (physical * DENOMINATOR + self.numerator() - 1).div_euclid(self.numerator());
     let logical = logical + (step - logical.rem_euclid(step)) % step;
-    (logical, logical * self.0 / DENOMINATOR)
+    (logical, logical * self.numerator() / DENOMINATOR)
   }
 }
 
-fn gcd(a: i32, b: i32) -> i32 {
+fn gcd(a: i64, b: i64) -> i64 {
   if b == 0 { a } else { gcd(b, a % b) }
 }
 
@@ -80,21 +86,24 @@ pub struct Placement {
 }
 
 /// Places an image of `size` physical pixels with its corner at `origin` physical pixels.
-pub fn place(scale: Scale, origin: (i32, i32), size: (i32, i32)) -> Placement {
+///
+/// Returns `None` when a coordinate of the result does not fit in an `i32`.
+pub fn place(scale: Scale, origin: (i32, i32), size: (i32, i32)) -> Option<Placement> {
   let along = |origin: i32, size: i32| {
-    let (position, start) = scale.snap_down(origin);
-    let inset = origin - start;
-    let (extent, buffer) = scale.snap_up(inset + size);
-    (position, extent, buffer, inset)
+    let (position, start) = scale.snap_down(i64::from(origin));
+    let inset = i64::from(origin) - start;
+    let (extent, buffer) = scale.snap_up(inset + i64::from(size));
+    let fit = |value: i64| i32::try_from(value).ok();
+    Some((fit(position)?, fit(extent)?, fit(buffer)?, fit(inset)?))
   };
-  let x = along(origin.0, size.0);
-  let y = along(origin.1, size.1);
-  Placement {
+  let x = along(origin.0, size.0)?;
+  let y = along(origin.1, size.1)?;
+  Some(Placement {
     position: (x.0, y.0),
     size: (x.1, y.1),
     buffer: (x.2, y.2),
     inset: (x.3, y.3),
-  }
+  })
 }
 
 #[cfg(test)]
@@ -107,7 +116,7 @@ mod tests {
 
   #[test]
   fn whole_scales_reach_every_pixel() {
-    let placement = place(scale(120), (1001, 7), (100, 47));
+    let placement = place(scale(120), (1001, 7), (100, 47)).unwrap();
     assert_eq!(
       placement,
       Placement {
@@ -118,7 +127,7 @@ mod tests {
       }
     );
     // at 200% only even pixels are reachable
-    let placement = place(scale(240), (1001, 8), (100, 47));
+    let placement = place(scale(240), (1001, 8), (100, 47)).unwrap();
     assert_eq!(
       placement,
       Placement {
@@ -132,7 +141,7 @@ mod tests {
 
   #[test]
   fn at_150_percent_surfaces_move_in_steps_of_three_pixels() {
-    let placement = place(scale(180), (1001, 999), (100, 3));
+    let placement = place(scale(180), (1001, 999), (100, 3)).unwrap();
     // 999 is logical 666, so x is inset by 2 and 102 pixels are logical 68
     assert_eq!(
       placement,
@@ -147,7 +156,7 @@ mod tests {
 
   #[test]
   fn at_125_percent_surfaces_move_in_steps_of_five_pixels() {
-    let placement = place(scale(150), (13, 0), (10, 5));
+    let placement = place(scale(150), (13, 0), (10, 5)).unwrap();
     assert_eq!(
       placement,
       Placement {
@@ -162,7 +171,7 @@ mod tests {
   #[test]
   fn negative_origins_snap_toward_the_start() {
     // -4 is not reachable, -6 is logical -4. 2 + 6 pixels round up to 9, logical 6
-    let placement = place(scale(180), (-4, 0), (6, 3));
+    let placement = place(scale(180), (-4, 0), (6, 3)).unwrap();
     assert_eq!(
       placement,
       Placement {
@@ -176,9 +185,18 @@ mod tests {
 
   #[test]
   fn logical_lengths_round_to_physical() {
-    assert_eq!(scale(180).to_physical(2560), 3840);
+    assert_eq!(scale(180).to_physical(2560), Some(3840));
     // 1.25 * 2 = 2.5
-    assert_eq!(scale(150).to_physical(2), 3);
+    assert_eq!(scale(150).to_physical(2), Some(3));
+  }
+
+  #[test]
+  fn results_past_i32_are_rejected() {
+    assert_eq!(scale(240).to_physical(i32::MAX), None);
+    assert_eq!(scale(u32::MAX).to_physical(1920), None);
+    // a physical pixel is 120 logical units at a scale of 1/120
+    assert_eq!(place(scale(1), (i32::MAX, 0), (1, 1)), None);
+    assert_eq!(Scale::from_factor(i32::MAX), None);
   }
 
   #[test]

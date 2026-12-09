@@ -3,8 +3,13 @@
 //! A root layer surface spans the work area of its output and shows nothing.
 //! The watermark is a subsurface of it, so the root's size gives the work area
 //! and the subsurface can sit at any position inside it.
+//!
+//! Layer shell gives the size of the work area and no offset, so the watermark
+//! is placed from the work area's own corner. Windows measures from the
+//! monitor's corner. The two agree unless a panel sits at the top or left
+//! edge, where the result is further right or down by 5% of that panel.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, LayerSurface};
 use smithay_client_toolkit::shm::slot::SlotPool;
@@ -37,11 +42,46 @@ pub struct Parts {
   pub output: WlOutput,
 }
 
+/// The work area of an output: the part panels leave free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkArea {
+  /// Width and height in logical units.
+  pub logical: (i32, i32),
+  /// Width and height in physical pixels.
+  pub physical: (i32, i32),
+}
+
+/// A rendered watermark and where it goes.
+pub struct Frame<'a> {
+  /// The image.
+  pub bitmap: &'a Bitmap,
+  /// Width and height of the image in physical pixels.
+  pub size: (i32, i32),
+  /// Corner of the image in the work area, in physical pixels.
+  pub origin: (i32, i32),
+}
+
+/// Reads the logical size of the work area from a configure.
+///
+/// A zero in either direction leaves the size to the client, which for this
+/// surface means there is no work area to draw in.
+///
+/// # Errors
+///
+/// Fails when a length does not fit in an `i32`.
+pub fn work_area_size(width: u32, height: u32) -> Result<Option<(i32, i32)>> {
+  let (Ok(logical_width), Ok(logical_height)) = (i32::try_from(width), i32::try_from(height))
+  else {
+    bail!("compositor sent a work area of {width}x{height}");
+  };
+  Ok((width > 0 && height > 0).then_some((logical_width, logical_height)))
+}
+
 /// An overlay on one output.
 pub struct Overlay {
   parts: Parts,
   scale: Scale,
-  /// Logical size of the work area, known after the first configure.
+  /// Logical size of the work area, known after a configure that has one.
   work: Option<(i32, i32)>,
 }
 
@@ -58,7 +98,7 @@ impl Overlay {
     layer.set_size(0, 0);
     layer.set_exclusive_zone(0);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-    // without an input region pointer events fall through to what is below
+    // an empty input region lets pointer events fall through to what is below
     layer.wl_surface().set_input_region(Some(empty));
     parts.child.set_input_region(Some(empty));
     // a layer surface is configured after a commit without a buffer
@@ -95,29 +135,43 @@ impl Overlay {
     self.scale = scale;
   }
 
-  /// Size of the work area in physical pixels, once the compositor has sent it.
-  pub fn work_area(&self) -> Option<(i32, i32)> {
-    let (width, height) = self.work?;
-    Some((
-      self.scale.to_physical(width),
-      self.scale.to_physical(height),
-    ))
-  }
-
-  /// Records the logical size of the work area from a configure.
-  pub fn set_work_area(&mut self, size: (i32, i32)) {
-    self.work = Some(size);
-  }
-
-  /// Shows `bitmap` with its corner at `origin` physical pixels in the work area.
-  ///
-  /// Does nothing before the first configure.
+  /// The work area, once the compositor has sent one.
   ///
   /// # Errors
   ///
-  /// Fails when the shared memory for a buffer cannot be set up.
-  pub fn present(&self, pool: &mut SlotPool, bitmap: &Bitmap, origin: (i32, i32)) -> Result<()> {
-    let Some(work) = self.work else { return Ok(()) };
+  /// Fails when the work area at the current scale has more physical pixels
+  /// than an `i32` holds.
+  pub fn work_area(&self) -> Result<Option<WorkArea>> {
+    let Some(logical) = self.work else {
+      return Ok(None);
+    };
+    let physical = self
+      .scale
+      .to_physical(logical.0)
+      .zip(self.scale.to_physical(logical.1));
+    let physical = physical.with_context(|| {
+      let scale = self.scale.as_120ths();
+      format!(
+        "compositor sent a work area of {}x{} at a scale of {scale}/120",
+        logical.0, logical.1
+      )
+    })?;
+    Ok(Some(WorkArea { logical, physical }))
+  }
+
+  /// Records the logical size of the work area from a configure, `None` for
+  /// a configure without one.
+  pub fn set_work_area(&mut self, size: Option<(i32, i32)>) {
+    self.work = size;
+  }
+
+  /// Shows `frame` on a work area of `work` logical units.
+  ///
+  /// # Errors
+  ///
+  /// Fails when the shared memory for a buffer cannot be set up, or when the
+  /// frame lies outside the coordinates a surface can have.
+  pub fn present(&self, pool: &mut SlotPool, frame: &Frame, work: (i32, i32)) -> Result<()> {
     let Parts {
       layer,
       root_viewport,
@@ -127,20 +181,24 @@ impl Overlay {
       ..
     } = &self.parts;
 
-    if bitmap.width() == 0 || bitmap.height() == 0 {
+    if frame.size.0 == 0 || frame.size.1 == 0 {
       child.attach(None, 0, 0);
     } else {
-      let size = (
-        i32::try_from(bitmap.width())?,
-        i32::try_from(bitmap.height())?,
-      );
-      let placement = scale::place(self.scale, origin, size);
+      let placement = scale::place(self.scale, frame.origin, frame.size)
+        .context("watermark does not fit in surface coordinates")?;
       let (width, height) = placement.buffer;
-      let stride = width * i32::try_from(BYTES_PER_PIXEL)?;
+      let stride = width
+        .checked_mul(i32::try_from(BYTES_PER_PIXEL)?)
+        .context("watermark is too wide")?;
       let (buffer, canvas) = pool
         .create_buffer(width, height, stride, Format::Argb8888)
         .context("cannot create the watermark buffer")?;
-      copy(bitmap, canvas, usize::try_from(stride)?, placement.inset)?;
+      copy(
+        frame.bitmap,
+        canvas,
+        usize::try_from(stride)?,
+        placement.inset,
+      )?;
       subsurface.set_position(placement.position.0, placement.position.1);
       child_viewport.set_destination(placement.size.0, placement.size.1);
       buffer
@@ -197,5 +255,22 @@ impl Drop for Overlay {
     subsurface.destroy();
     child.destroy();
     // the layer surface destroys its role and surface when it drops
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_configure_with_a_zero_length_has_no_work_area() {
+    assert_eq!(work_area_size(0, 1080).unwrap(), None);
+    assert_eq!(work_area_size(1920, 0).unwrap(), None);
+    assert_eq!(work_area_size(1920, 1080).unwrap(), Some((1920, 1080)));
+  }
+
+  #[test]
+  fn a_length_past_i32_is_an_error() {
+    assert!(work_area_size(u32::MAX, 1080).is_err());
   }
 }
