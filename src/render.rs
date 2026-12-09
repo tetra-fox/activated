@@ -1,4 +1,4 @@
-//! Renders the watermark bitmap the way Windows does, for any compositor backend.
+//! Renders the watermark bitmap the way Windows does, for any backend.
 
 use std::path::PathBuf;
 
@@ -34,12 +34,47 @@ struct Paragraph<'a> {
   block: Block,
 }
 
+/// A bitmap and the inputs it was rendered for.
+struct Rendered {
+  dpi: i32,
+  screen_width: i32,
+  bitmap: Bitmap,
+}
+
+/// Renders one spec, and again only when the screen it is for changes.
+pub struct Cache {
+  spec: Spec,
+  rendered: Option<Rendered>,
+}
+
+impl Cache {
+  pub fn new(spec: Spec) -> Cache {
+    Cache {
+      spec,
+      rendered: None,
+    }
+  }
+
+  /// Returns the bitmap for a screen `screen_width` physical pixels wide at `dpi`.
+  ///
+  /// # Errors
+  ///
+  /// Fails when the font cannot be opened or a glyph cannot be drawn.
+  pub fn get(&mut self, dpi: i32, screen_width: i32) -> Result<&Bitmap> {
+    let rendered = match self.rendered.take() {
+      Some(rendered) if rendered.dpi == dpi && rendered.screen_width == screen_width => rendered,
+      _ => Rendered {
+        dpi,
+        screen_width,
+        bitmap: render(&self.spec, dpi, screen_width)?,
+      },
+    };
+    Ok(&self.rendered.insert(rendered).bitmap)
+  }
+}
+
 /// Renders `spec` for a screen `screen_width` physical pixels wide at `dpi`.
-///
-/// # Errors
-///
-/// Fails when the font cannot be opened or a glyph cannot be drawn.
-pub fn render(spec: &Spec, dpi: i32, screen_width: i32) -> Result<Bitmap> {
+fn render(spec: &Spec, dpi: i32, screen_width: i32) -> Result<Bitmap> {
   let library = Library::init().context("freetype failed to start")?;
   let max_width = screen_width / WRAP_DIVISOR;
   let measure = |text, points| -> Result<Paragraph> {

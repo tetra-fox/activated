@@ -45,19 +45,11 @@ use super::kde::OutputOrder;
 use super::output;
 use super::overlay::{self, Frame, Overlay, Parts};
 use super::scale::Scale;
-use crate::render::{self, Spec};
-use crate::watermark::blend::Bitmap;
+use crate::render::{Cache, Spec};
 use crate::watermark::{position, units};
 
 /// Namespace of the layer surface, for compositor rules.
 const NAMESPACE: &str = "activated";
-
-/// A rendered bitmap and the inputs it was rendered for.
-struct Rendered {
-  dpi: i32,
-  screen_width: i32,
-  bitmap: Bitmap,
-}
 
 pub struct App {
   registry: RegistryState,
@@ -70,7 +62,7 @@ pub struct App {
   fractional: Option<WpFractionalScaleManagerV1>,
   pool: SlotPool,
 
-  spec: Spec,
+  cache: Cache,
   wanted: Option<String>,
   order: OutputOrder,
   /// Extends output heads with COSMIC's primary flag. Only on COSMIC.
@@ -81,7 +73,6 @@ pub struct App {
   /// False until the compositor's initial state has arrived.
   started: bool,
   overlay: Option<Overlay>,
-  rendered: Option<Rendered>,
   failure: Option<anyhow::Error>,
 }
 
@@ -132,7 +123,7 @@ impl App {
       viewporter,
       fractional,
       pool,
-      spec,
+      cache: Cache::new(spec),
       wanted,
       order: OutputOrder::default(),
       head_extender,
@@ -140,7 +131,6 @@ impl App {
       hyprland_warned: false,
       started: false,
       overlay: None,
-      rendered: None,
       failure: None,
     })
   }
@@ -271,15 +261,7 @@ impl App {
     let dpi = units::dpi(overlay.scale().as_120ths());
     let screen_width = self.screen_width(overlay.output())?;
 
-    let rendered = match self.rendered.take() {
-      Some(rendered) if rendered.dpi == dpi && rendered.screen_width == screen_width => rendered,
-      _ => Rendered {
-        dpi,
-        screen_width,
-        bitmap: render::render(&self.spec, dpi, screen_width)?,
-      },
-    };
-    let bitmap = &self.rendered.insert(rendered).bitmap;
+    let bitmap = self.cache.get(dpi, screen_width)?;
     let size = (
       i32::try_from(bitmap.width())?,
       i32::try_from(bitmap.height())?,
