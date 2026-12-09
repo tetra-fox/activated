@@ -13,7 +13,7 @@ Activate daemon for Wayland compositors. And macOS too I guess
 | Compositor  | Wayland with `zwlr_layer_shell_v1` and `wp_viewporter` |
 | Font        | Segoe UI for the Windows look, not included            |
 
-- Works on KWin, Sway, Hyprland, niri and COSMIC. No GNOME because I don't want to write a shell extension 😍😍🥰🥰🫰🫰
+- Works on KWin, Sway, Hyprland, niri and COSMIC. No GNOME because I don't want to write & maintain a shell extension 😍😍🥰🥰🫰🫰
 - BYO Segoe UI, for obvious reasons. Ships with Windows at `C:\Windows\Fonts\segoeui.ttf`. Install it as a font or pass the file with `--font`.
   - _wink wink, nudge nudge:_ <https://aka.ms/segoeuifont>
   - Otherwise, the system sans-serif font is used.
