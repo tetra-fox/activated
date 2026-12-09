@@ -103,6 +103,9 @@ in {
       Service = {
         ExecStart = start;
         Restart = "on-failure";
+        # systemd gives up after 5 starts in 10 seconds. more than 2 seconds apart
+        # they never add up to that, so the service keeps trying while the session lasts
+        RestartSec = 3;
       };
       Install.WantedBy = [target];
     };

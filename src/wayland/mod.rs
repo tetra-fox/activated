@@ -29,7 +29,7 @@ use app::App;
 /// # Errors
 ///
 /// Fails when no compositor is reachable, when it lacks a protocol the overlay
-/// needs, when the connection breaks, or when the watermark cannot be rendered.
+/// needs, when the font cannot be read, or when the connection breaks.
 pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()> {
   let connection =
     Connection::connect_to_env().context("cannot connect to a Wayland compositor")?;
@@ -75,14 +75,10 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
     contrast::watch(sender)?;
   }
 
-  let signal = event_loop.get_signal();
+  // runs until the compositor connection breaks. a problem on one output is
+  // dealt with where it happens
   event_loop
-    .run(None, &mut app, |app| {
-      if app.has_failed() {
-        signal.stop();
-      }
-    })
+    .run(None, &mut app, |_| {})
     .context("compositor connection broke")?;
-  app.take_failure()?;
   Err(anyhow!("event loop ended"))
 }

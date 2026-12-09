@@ -233,6 +233,18 @@ fn copy(bitmap: &Bitmap, canvas: &mut [u8], stride: usize, inset: (i32, i32)) ->
   Ok(())
 }
 
+impl Overlay {
+  /// Takes the watermark off the screen and keeps the surface, so that a
+  /// later frame can show it again.
+  pub fn hide(&self) {
+    let Parts { layer, child, .. } = &self.parts;
+    child.attach(None, 0, 0);
+    // the subsurface is synchronized, so this applies with the root's commit
+    child.commit();
+    layer.commit();
+  }
+}
+
 impl Drop for Overlay {
   fn drop(&mut self) {
     let Parts {

@@ -60,6 +60,30 @@ pub fn warn_missing(names: &[Option<&str>], wanted: &Wanted) {
   }
 }
 
+/// The problem last reported for one output, so that a problem which repeats
+/// with every event is printed once.
+#[derive(Debug, Default)]
+pub struct Problem(Option<String>);
+
+impl Problem {
+  /// Records how drawing went, as an error message or `None` for success.
+  /// Returns the message when it is news.
+  pub fn note(&mut self, message: Option<String>) -> Option<&str> {
+    let news = message.is_some() && message != self.0;
+    self.0 = message;
+    if news { self.0.as_deref() } else { None }
+  }
+
+  /// Records how drawing on the output called `name` went, and prints a
+  /// problem that is news as a warning.
+  pub fn report<T>(&mut self, name: &str, result: &anyhow::Result<T>) {
+    let message = result.as_ref().err().map(|error| format!("{error:#}"));
+    if let Some(message) = self.note(message) {
+      eprintln!("activated: warning: cannot draw on {name}: {message}");
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -72,6 +96,17 @@ mod tests {
 
   fn named(names: &[&str]) -> Wanted {
     Wanted::from_names(strings(names))
+  }
+
+  #[test]
+  fn a_problem_is_news_once_until_it_changes_or_clears() {
+    let mut problem = Problem::default();
+    let mode = || Some("no current mode".to_owned());
+    assert_eq!(problem.note(mode()), Some("no current mode"));
+    assert_eq!(problem.note(mode()), None);
+    assert_eq!(problem.note(Some("no font".to_owned())), Some("no font"));
+    assert_eq!(problem.note(None), None);
+    assert_eq!(problem.note(mode()), Some("no current mode"));
   }
 
   #[test]

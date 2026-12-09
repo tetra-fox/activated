@@ -1,6 +1,6 @@
 //! Client state and the handlers that turn compositor events into redraws.
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use cosmic_protocols::output_management::v1::client::zcosmic_output_manager_v1::ZcosmicOutputManagerV1;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -31,7 +31,7 @@ use super::hyprland;
 use super::kde::OutputOrder;
 use super::overlay::{self, Overlay, Parts};
 use super::scale::Scale;
-use crate::output::{self, Wanted};
+use crate::output::{self, Problem, Wanted};
 use crate::render::{Renderer, Slot, Spec, Target};
 use crate::watermark::position::Work;
 
@@ -42,6 +42,7 @@ const NAMESPACE: &str = "activated";
 struct Shown {
   overlay: Overlay,
   slot: Slot,
+  problem: Problem,
 }
 
 pub struct App {
@@ -68,7 +69,8 @@ pub struct App {
   started: bool,
   /// One overlay for each output the watermark shows on.
   shown: Vec<Shown>,
-  failure: Option<anyhow::Error>,
+  /// The problem last met while putting an overlay on an output.
+  creation: Problem,
 }
 
 impl App {
@@ -127,7 +129,7 @@ impl App {
       hyprland_warned: false,
       started: false,
       shown: Vec::new(),
-      failure: None,
+      creation: Problem::default(),
     })
   }
 
@@ -162,11 +164,6 @@ impl App {
     self.head_extender.is_some()
   }
 
-  /// Whether a handler ran into an error.
-  pub fn has_failed(&self) -> bool {
-    self.failure.is_some()
-  }
-
   /// Draws every overlay again when `high_contrast` is a change.
   pub fn set_high_contrast(&mut self, high_contrast: bool) {
     if self.renderer.set_high_contrast(high_contrast) {
@@ -174,11 +171,6 @@ impl App {
         self.redraw(index);
       }
     }
-  }
-
-  /// Returns the error a handler ran into, if any.
-  pub fn take_failure(&mut self) -> Result<()> {
-    self.failure.take().map_or(Ok(()), Err)
   }
 
   /// Puts an overlay on every output the watermark belongs on and on no other.
@@ -213,12 +205,16 @@ impl App {
       {
         continue;
       }
-      match self.create_overlay(handle, output) {
-        Ok(overlay) => self.shown.push(Shown {
+      // an output that cannot take an overlay is left out. the others keep theirs
+      let created = self.create_overlay(handle, output);
+      let name = name_of(&self.outputs, output);
+      self.creation.report(&name, &created);
+      if let Ok(overlay) = created {
+        self.shown.push(Shown {
           overlay,
           slot: Slot::default(),
-        }),
-        Err(error) => self.failure = Some(error),
+          problem: Problem::default(),
+        });
       }
     }
   }
@@ -281,13 +277,26 @@ impl App {
   /// Renders for the current scale and work area of the overlay at `index`
   /// and shows the result.
   fn redraw(&mut self, index: usize) {
-    if let Err(error) = self.try_redraw(index) {
-      self.failure = Some(error);
+    self.update(index, |_| Ok(()));
+  }
+
+  /// Applies `change` to the overlay at `index` and draws it again.
+  ///
+  /// A failure of either concerns this output alone: its watermark is hidden
+  /// until a later event draws it, and the others stay as they are.
+  fn update(&mut self, index: usize, change: impl FnOnce(&mut Overlay) -> Result<()>) {
+    let result = change(&mut self.shown[index].overlay).and_then(|()| self.try_redraw(index));
+    let Shown {
+      overlay, problem, ..
+    } = &mut self.shown[index];
+    if result.is_err() {
+      overlay.hide();
     }
+    problem.report(&name_of(&self.outputs, overlay.output()), &result);
   }
 
   fn try_redraw(&mut self, index: usize) -> Result<()> {
-    let Shown { overlay, slot } = &mut self.shown[index];
+    let Shown { overlay, slot, .. } = &mut self.shown[index];
     let Some(work) = overlay.work_area()? else {
       return Ok(());
     };
@@ -304,6 +313,14 @@ impl App {
     let frame = self.renderer.frame(slot, &target)?;
     overlay.present(&mut self.pool, &frame, work.logical)
   }
+}
+
+/// Returns the name of `output` for a message.
+fn name_of(outputs: &OutputState, output: &WlOutput) -> String {
+  outputs
+    .info(output)
+    .and_then(|info| info.name)
+    .unwrap_or_else(|| "an output without a name".to_owned())
 }
 
 /// Returns the width of `output` in physical pixels as it is oriented.
@@ -342,13 +359,10 @@ impl LayerShellHandler for App {
       return;
     };
     let (width, height) = configure.new_size;
-    match overlay::work_area_size(width, height) {
-      Ok(size) => {
-        self.shown[index].overlay.set_work_area(size);
-        self.redraw(index);
-      }
-      Err(error) => self.failure = Some(error),
-    }
+    self.update(index, |overlay| {
+      overlay.set_work_area(overlay::work_area_size(width, height)?);
+      Ok(())
+    });
   }
 }
 
@@ -363,18 +377,16 @@ impl CompositorHandler for App {
     let Some(index) = self.index_of(surface) else {
       return;
     };
-    let overlay = &mut self.shown[index].overlay;
     // the fractional scale is the exact one where the compositor sends it
-    if overlay.has_fractional_scale() {
+    if self.shown[index].overlay.has_fractional_scale() {
       return;
     }
-    match Scale::from_factor(factor) {
-      Some(scale) => {
-        overlay.set_scale(scale);
-        self.redraw(index);
-      }
-      None => self.failure = Some(anyhow!("compositor sent a scale factor of {factor}")),
-    }
+    self.update(index, |overlay| {
+      let scale = Scale::from_factor(factor)
+        .with_context(|| format!("compositor sent a scale factor of {factor}"))?;
+      overlay.set_scale(scale);
+      Ok(())
+    });
   }
 
   fn transform_changed(
@@ -451,13 +463,12 @@ impl Dispatch<WpFractionalScaleV1, ()> for App {
     else {
       return;
     };
-    match Scale::from_120ths(scale) {
-      Some(scale) => {
-        app.shown[index].overlay.set_scale(scale);
-        app.redraw(index);
-      }
-      None => app.failure = Some(anyhow!("compositor sent a fractional scale of {scale}")),
-    }
+    app.update(index, |overlay| {
+      let scale = Scale::from_120ths(scale)
+        .with_context(|| format!("compositor sent a fractional scale of {scale}"))?;
+      overlay.set_scale(scale);
+      Ok(())
+    });
   }
 }
 

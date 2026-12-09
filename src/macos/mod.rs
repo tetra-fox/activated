@@ -5,18 +5,17 @@ mod overlay;
 
 use std::cell::RefCell;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-  NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent,
-  NSEventModifierFlags, NSEventType, NSScreen, NSWorkspace,
+  NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSScreen, NSWorkspace,
   NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol};
 
-use crate::output::{self, Wanted};
+use crate::output::{self, Problem, Wanted};
 use crate::render::{Renderer, Slot, Spec};
 use geometry::Screen;
 use overlay::Overlay;
@@ -25,6 +24,7 @@ use overlay::Overlay;
 struct Shown {
   overlay: Overlay,
   slot: Slot,
+  problem: Problem,
 }
 
 struct App {
@@ -32,8 +32,8 @@ struct App {
   wanted: Wanted,
   /// One window for each screen the watermark shows on.
   shown: Vec<Shown>,
-  /// The error that stopped the application.
-  failure: Option<anyhow::Error>,
+  /// The problem last met while making a window.
+  creation: Problem,
 }
 
 /// Whether "Increase contrast" is on in the Accessibility settings.
@@ -72,41 +72,60 @@ impl App {
 
   /// Renders for the screens as they are now and shows the results there, one
   /// window to a screen.
-  fn redraw(&mut self, mtm: MainThreadMarker) -> Result<()> {
+  ///
+  /// A screen that cannot be drawn on loses its watermark until a later
+  /// change draws it, and the others stay as they are.
+  fn redraw(&mut self, mtm: MainThreadMarker) {
     let targets = self.targets(mtm);
     for shown in self.shown.iter().skip(targets.len()) {
       shown.overlay.hide();
     }
     self.shown.truncate(targets.len());
     while self.shown.len() < targets.len() {
+      let overlay = Overlay::new(mtm);
+      self.creation.report("a screen", &overlay);
+      let Ok(overlay) = overlay else {
+        break;
+      };
       self.shown.push(Shown {
-        overlay: Overlay::new(mtm)?,
+        overlay,
         slot: Slot::default(),
+        problem: Problem::default(),
       });
     }
 
-    for (screen, Shown { overlay, slot }) in targets.iter().zip(&mut self.shown) {
-      let geometry = Screen {
-        frame: screen.frame(),
-        visible: screen.visibleFrame(),
-        factor: screen.backingScaleFactor(),
-      };
-      let frame = self.renderer.frame(slot, &geometry.target()?)?;
-      if frame.is_empty() {
-        overlay.hide();
-        continue;
+    for (screen, shown) in targets.iter().zip(&mut self.shown) {
+      let result = draw(&self.renderer, screen, &shown.overlay, &mut shown.slot);
+      if result.is_err() {
+        shown.overlay.hide();
       }
-      // Windows blends without color management, so the pixels are passed on as
-      // values of the screen's own color space
-      let space = screen
-        .colorSpace()
-        .and_then(|space| space.CGColorSpace())
-        .context("screen has no color space")?;
-      let placement = geometry.place(frame.origin, frame.size);
-      overlay.show(frame.bitmap, &placement, geometry.factor, &space)?;
+      shown
+        .problem
+        .report(&screen.localizedName().to_string(), &result);
     }
-    Ok(())
   }
+}
+
+/// Renders for `screen` as it is now and shows the result in `overlay`.
+fn draw(renderer: &Renderer, screen: &NSScreen, overlay: &Overlay, slot: &mut Slot) -> Result<()> {
+  let geometry = Screen {
+    frame: screen.frame(),
+    visible: screen.visibleFrame(),
+    factor: screen.backingScaleFactor(),
+  };
+  let frame = renderer.frame(slot, &geometry.target()?)?;
+  if frame.is_empty() {
+    overlay.hide();
+    return Ok(());
+  }
+  // Windows blends without color management, so the pixels are passed on as
+  // values of the screen's own color space
+  let space = screen
+    .colorSpace()
+    .and_then(|space| space.CGColorSpace())
+    .context("screen has no color space")?;
+  let placement = geometry.place(frame.origin, frame.size);
+  overlay.show(frame.bitmap, &placement, geometry.factor, &space)
 }
 
 define_class!(
@@ -124,11 +143,7 @@ define_class!(
     #[unsafe(method(applicationDidChangeScreenParameters:))]
     fn screen_parameters_changed(&self, _: &NSNotification) {
       let mtm = self.mtm();
-      let mut app = self.ivars().borrow_mut();
-      if let Err(error) = app.redraw(mtm) {
-        app.failure = Some(error);
-        stop(mtm);
-      }
+      self.ivars().borrow_mut().redraw(mtm);
     }
   }
 
@@ -139,11 +154,8 @@ define_class!(
     fn display_options_changed(&self, _: &NSNotification) {
       let mtm = self.mtm();
       let mut app = self.ivars().borrow_mut();
-      if app.renderer.set_high_contrast(system_contrast())
-        && let Err(error) = app.redraw(mtm)
-      {
-        app.failure = Some(error);
-        stop(mtm);
+      if app.renderer.set_high_contrast(system_contrast()) {
+        app.redraw(mtm);
       }
     }
   }
@@ -157,26 +169,6 @@ impl Delegate {
   }
 }
 
-/// Makes the running application return from `run`.
-fn stop(mtm: MainThreadMarker) {
-  let application = NSApplication::sharedApplication(mtm);
-  application.stop(None);
-  // the loop looks at the stop request after an event, and none may come
-  let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
-    NSEventType::ApplicationDefined,
-    NSPoint::ZERO,
-    NSEventModifierFlags::empty(),
-    0.0,
-    0,
-    None,
-    0,
-    0,
-    0,
-  )
-  .expect("an application-defined event has no invalid arguments");
-  application.postEvent_atStart(&event, true);
-}
-
 /// Shows `spec` as an overlay until the session ends.
 ///
 /// Screens go by the names System Settings lists them under. The primary
@@ -185,8 +177,8 @@ fn stop(mtm: MainThreadMarker) {
 ///
 /// # Errors
 ///
-/// Fails when not called on the main thread, or when the watermark cannot be
-/// rendered or shown.
+/// Fails when not called on the main thread, when the font cannot be read,
+/// or when the application stops.
 pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()> {
   let mtm = MainThreadMarker::new().context("not started on the main thread")?;
   let application = NSApplication::sharedApplication(mtm);
@@ -197,12 +189,12 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
     renderer: Renderer::new(spec, high_contrast.unwrap_or_else(system_contrast))?,
     wanted,
     shown: Vec::new(),
-    failure: None,
+    creation: Problem::default(),
   };
   let names = names(&screens(mtm));
   let names: Vec<Option<&str>> = names.iter().map(|name| Some(name.as_str())).collect();
   output::warn_missing(&names, &app.wanted);
-  app.redraw(mtm)?;
+  app.redraw(mtm);
 
   let delegate = Delegate::new(mtm, app);
   application.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -220,7 +212,7 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
         );
     }
   }
+  // nothing here stops the application, so this returns when the system does
   application.run();
-  let failure = delegate.ivars().borrow_mut().failure.take();
-  Err(failure.expect("only a failure stops the application"))
+  Err(anyhow!("application stopped"))
 }
