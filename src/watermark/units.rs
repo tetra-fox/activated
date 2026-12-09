@@ -6,14 +6,22 @@ const BASE_DPI: i32 = 96;
 /// Points per inch.
 const POINTS_PER_INCH: i32 = 72;
 
-/// Returns `a * b / c` rounded to nearest, as `MulDiv` does for positive values.
+/// Returns `a * b / c` rounded to nearest, as `MulDiv` does.
+///
+/// Halves round away from zero.
 ///
 /// # Panics
 ///
 /// Panics if `c` is zero or the result does not fit in an `i32`.
 pub fn mul_div(a: i32, b: i32, c: i32) -> i32 {
-  let (a, b, c) = (i64::from(a), i64::from(b), i64::from(c));
-  i32::try_from((a * b + c / 2) / c).expect("result fits in i32")
+  let (product, c) = (i64::from(a) * i64::from(b), i64::from(c));
+  let magnitude = (product.abs() + c.abs() / 2) / c.abs();
+  let quotient = if (product < 0) == (c < 0) {
+    magnitude
+  } else {
+    -magnitude
+  };
+  i32::try_from(quotient).expect("result fits in i32")
 }
 
 /// Returns the DPI Windows reports at a display scale given in 120ths.
@@ -40,8 +48,18 @@ mod tests {
     assert_eq!(pixel_height(15, 96), 20);
     // 11 pt at 120 DPI is 18.33 px
     assert_eq!(pixel_height(11, 120), 18);
-    // a half rounds up
+    // a half rounds away from zero
     assert_eq!(mul_div(1, 1, 2), 1);
+    assert_eq!(mul_div(-1, 1, 2), -1);
+  }
+
+  #[test]
+  fn negative_values_round_to_nearest() {
+    // a mark shifted 60 units at 20 px and 2048 units per em is -0.59 px
+    assert_eq!(mul_div(-60, 20, 2048), -1);
+    assert_eq!(mul_div(-12, 1, 10), -1);
+    assert_eq!(mul_div(12, -1, 10), -1);
+    assert_eq!(mul_div(-12, -1, 10), 1);
   }
 
   #[test]
