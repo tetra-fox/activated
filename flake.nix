@@ -1,5 +1,5 @@
 {
-  description = "the \"Activate Windows\" watermark as a Wayland overlay";
+  description = "the \"Activate Windows\" watermark as an overlay on Wayland and macOS";
 
   inputs.ci.url = "github:tetra-fox/ci";
 
@@ -7,12 +7,13 @@
     self,
     ci,
   }: let
-    eachSystem = ci.lib.eachSystem ["x86_64-linux" "aarch64-linux"];
+    eachSystem = ci.lib.eachSystem ci.lib.systems;
 
     cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
 
     nativeDeps = pkgs: [pkgs.pkg-config];
-    deps = pkgs: [pkgs.freetype pkgs.fontconfig];
+    # macos looks fonts up through core text, which its sdk brings
+    deps = pkgs: [pkgs.freetype] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.fontconfig;
   in {
     packages = eachSystem (pkgs: {
       default = pkgs.rustPlatform.buildRustPackage {
@@ -26,7 +27,7 @@
           inherit (cargoToml.package) description;
           license = pkgs.lib.licenses.gpl3Plus;
           mainProgram = "activated";
-          platforms = pkgs.lib.platforms.linux;
+          platforms = pkgs.lib.platforms.linux ++ pkgs.lib.platforms.darwin;
         };
       };
     });

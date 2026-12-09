@@ -1,5 +1,5 @@
-# the home manager module: services.activated runs the overlay as a systemd user unit bound
-# to the wayland session
+# the home manager module: services.activated runs the overlay as the user's own service, a
+# systemd user unit bound to the wayland session on linux and a launchd agent on macos
 {self}: {
   config,
   lib,
@@ -53,8 +53,8 @@ in {
       default = null;
       example = "/mnt/windows/Windows/Fonts/segoeui.ttf";
       description = ''
-        The font file to draw with. When null the Segoe UI family is looked up through
-        fontconfig, and the default sans-serif font is used when Segoe UI is not installed.
+        The font file to draw with. When null the Segoe UI family is looked up among the
+        system's fonts, and the system's default font is used when Segoe UI is not installed.
       '';
     };
 
@@ -63,8 +63,9 @@ in {
       default = null;
       example = "DP-1";
       description = ''
-        The name of the output to show on. When null the primary output is used where the
-        compositor tells which one that is, and the first output elsewhere.
+        The name of the output to show on, on macOS as System Settings lists it. When null the
+        primary output is used where the system tells which one that is, and the first output
+        elsewhere.
       '';
     };
 
@@ -72,7 +73,7 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
-    systemd.user.services.activated = {
+    systemd.user.services.activated = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       Unit = {
         Description = "Activate Windows watermark";
         PartOf = [target];
@@ -84,6 +85,16 @@ in {
         Restart = "on-failure";
       };
       Install.WantedBy = [target];
+    };
+
+    launchd.agents.activated = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+      enable = true;
+      config = {
+        ProgramArguments = arguments;
+        # started again only after a failed exit, as the systemd unit is
+        KeepAlive.SuccessfulExit = false;
+        RunAtLoad = true;
+      };
     };
   };
 }
