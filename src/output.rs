@@ -57,7 +57,7 @@ pub fn warn_missing(names: &[Option<&str>], wanted: &Wanted) {
   };
   for name in wanted {
     if !names.contains(&Some(name.as_str())) {
-      eprintln!("activated: output {name} is not connected, waiting for it");
+      eprintln!("activated: warning: output {name} is not connected, waiting for it");
     }
   }
 }
