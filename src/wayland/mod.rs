@@ -1,6 +1,8 @@
 //! The Wayland backend: a click-through layer-shell overlay on one output.
 
 mod app;
+mod cosmic;
+mod hyprland;
 mod kde;
 mod output;
 mod overlay;
@@ -33,6 +35,11 @@ pub fn run(spec: Spec, output: Option<String>) -> Result<()> {
   // delivers the events of the objects bound in App::new: the details of
   // every output and the output order
   queue.roundtrip(&mut app)?;
+  if app.extends_heads() {
+    // the head extensions were requested while handling the first round, so
+    // the primary output arrives one round later
+    queue.roundtrip(&mut app)?;
+  }
   app.start(&handle);
 
   loop {

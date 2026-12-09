@@ -1,4 +1,4 @@
-//! KDE's output ranking, the only compositor-specific protocol in use.
+//! KDE's output ranking.
 //!
 //! No standard protocol tells which output is primary. KWin sends its ranking
 //! through `kde_output_order_v1`, primary first.

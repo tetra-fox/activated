@@ -1,6 +1,10 @@
 //! Client state and the handlers that turn compositor events into redraws.
 
 use anyhow::{Context, Result, anyhow};
+use cosmic_protocols::output_management::v1::client::zcosmic_output_head_v1::{
+  self, ZcosmicOutputHeadV1,
+};
+use cosmic_protocols::output_management::v1::client::zcosmic_output_manager_v1::ZcosmicOutputManagerV1;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
@@ -15,7 +19,9 @@ use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_han
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
+use wayland_client::{
+  Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
+};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
   self, WpFractionalScaleV1,
@@ -25,7 +31,16 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols_plasma::output_order::v1::client::kde_output_order_v1::{
   self, KdeOutputOrderV1,
 };
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_head_v1::{
+  self, ZwlrOutputHeadV1,
+};
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_manager_v1::{
+  self, ZwlrOutputManagerV1,
+};
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_mode_v1::ZwlrOutputModeV1;
 
+use super::cosmic::Primary;
+use super::hyprland;
 use super::kde::OutputOrder;
 use super::output;
 use super::overlay::{self, Frame, Overlay, Parts};
@@ -58,6 +73,11 @@ pub struct App {
   spec: Spec,
   wanted: Option<String>,
   order: OutputOrder,
+  /// Extends output heads with COSMIC's primary flag. Only on COSMIC.
+  head_extender: Option<ZcosmicOutputManagerV1>,
+  primary: Primary,
+  /// Whether a failed query of Hyprland's default monitor was reported.
+  hyprland_warned: bool,
   /// False until the compositor's initial state has arrived.
   started: bool,
   overlay: Option<Overlay>,
@@ -89,10 +109,16 @@ impl App {
     let viewporter = globals
       .bind(handle, 1..=1, ())
       .context("compositor lacks wp_viewporter")?;
-    // both are optional: without the first the scale is whole, without the
-    // second the first output stands in for the primary one
+    // all optional: without the first the scale is whole, without the others
+    // the compositor names no primary output through a protocol
     let fractional = globals.bind(handle, 1..=1, ()).ok();
     let _: Option<KdeOutputOrderV1> = globals.bind(handle, 1..=1, ()).ok();
+    // the primary flag came with version 3
+    let head_extender: Option<ZcosmicOutputManagerV1> = globals.bind(handle, 3..=3, ()).ok();
+    if head_extender.is_some() {
+      // the heads the flag hangs on. their events lead to select()
+      let _: Option<ZwlrOutputManagerV1> = globals.bind(handle, 1..=4, ()).ok();
+    }
     // grows on demand, one page holds the 1x1 root buffer
     let pool = SlotPool::new(4096, &shm).context("cannot create shared memory")?;
 
@@ -109,6 +135,9 @@ impl App {
       spec,
       wanted,
       order: OutputOrder::default(),
+      head_extender,
+      primary: Primary::default(),
+      hyprland_warned: false,
       started: false,
       overlay: None,
       rendered: None,
@@ -127,6 +156,11 @@ impl App {
     }
   }
 
+  /// Whether the primary output arrives through extended output heads.
+  pub fn extends_heads(&self) -> bool {
+    self.head_extender.is_some()
+  }
+
   /// Returns the error a handler ran into, if any.
   pub fn take_failure(&mut self) -> Result<()> {
     self.failure.take().map_or(Ok(()), Err)
@@ -140,6 +174,11 @@ impl App {
     if !self.started {
       return;
     }
+    let default_monitor = self.default_monitor();
+    let ranking = [self.order.names(), self.primary.names(), &default_monitor]
+      .into_iter()
+      .find(|names| !names.is_empty())
+      .unwrap_or_default();
     let outputs: Vec<WlOutput> = self
       .outputs
       .outputs()
@@ -153,8 +192,7 @@ impl App {
       .iter()
       .map(|info| info.as_ref().and_then(|info| info.name.as_deref()))
       .collect();
-    let target =
-      output::pick(&names, self.order.names(), self.wanted.as_deref()).map(|index| &outputs[index]);
+    let target = output::pick(&names, ranking, self.wanted.as_deref()).map(|index| &outputs[index]);
 
     if self.overlay.as_ref().map(Overlay::output) == target {
       return;
@@ -165,6 +203,20 @@ impl App {
       match self.create_overlay(handle, output) {
         Ok(overlay) => self.overlay = Some(overlay),
         Err(error) => self.failure = Some(error),
+      }
+    }
+  }
+
+  /// Returns Hyprland's default monitor as a ranking. Empty elsewhere.
+  fn default_monitor(&mut self) -> Vec<String> {
+    match hyprland::default_monitor() {
+      Ok(name) => name.into_iter().collect(),
+      Err(error) => {
+        if !self.hyprland_warned {
+          eprintln!("activated: warning: cannot ask Hyprland for its default monitor: {error:#}");
+          self.hyprland_warned = true;
+        }
+        Vec::new()
       }
     }
   }
@@ -407,6 +459,78 @@ impl Dispatch<KdeOutputOrderV1, ()> for App {
   }
 }
 
+impl Dispatch<ZwlrOutputManagerV1, ()> for App {
+  fn event(
+    app: &mut App,
+    _: &ZwlrOutputManagerV1,
+    event: zwlr_output_manager_v1::Event,
+    (): &(),
+    _: &Connection,
+    handle: &QueueHandle<App>,
+  ) {
+    match event {
+      zwlr_output_manager_v1::Event::Head { head } => {
+        if let Some(extender) = &app.head_extender {
+          extender.get_head(&head, handle, head.id().protocol_id());
+        }
+      }
+      zwlr_output_manager_v1::Event::Done { .. } => {
+        let changed = app.primary.done();
+        if changed {
+          app.select(handle, None);
+        }
+      }
+      // finished ends the manager, which leaves the last primary in place
+      _ => {}
+    }
+  }
+
+  event_created_child!(App, ZwlrOutputManagerV1, [
+    zwlr_output_manager_v1::EVT_HEAD_OPCODE => (ZwlrOutputHeadV1, ()),
+  ]);
+}
+
+impl Dispatch<ZwlrOutputHeadV1, ()> for App {
+  fn event(
+    app: &mut App,
+    head: &ZwlrOutputHeadV1,
+    event: zwlr_output_head_v1::Event,
+    (): &(),
+    _: &Connection,
+    _: &QueueHandle<App>,
+  ) {
+    let id = head.id().protocol_id();
+    match event {
+      zwlr_output_head_v1::Event::Name { name } => app.primary.name(id, name),
+      zwlr_output_head_v1::Event::Finished => app.primary.removed(id),
+      // modes, position and the rest do not decide which output is primary
+      _ => {}
+    }
+  }
+
+  event_created_child!(App, ZwlrOutputHeadV1, [
+    zwlr_output_head_v1::EVT_MODE_OPCODE => (ZwlrOutputModeV1, ()),
+  ]);
+}
+
+/// The data is the protocol id of the head the object extends.
+impl Dispatch<ZcosmicOutputHeadV1, u32> for App {
+  fn event(
+    app: &mut App,
+    _: &ZcosmicOutputHeadV1,
+    event: zcosmic_output_head_v1::Event,
+    &id: &u32,
+    _: &Connection,
+    _: &QueueHandle<App>,
+  ) {
+    if let zcosmic_output_head_v1::Event::XwaylandPrimary { state } = event {
+      app.primary.primary(id, state != 0);
+    }
+  }
+}
+
+delegate_noop!(App: ZcosmicOutputManagerV1);
+delegate_noop!(App: ignore ZwlrOutputModeV1);
 delegate_noop!(App: WpViewporter);
 delegate_noop!(App: WpViewport);
 delegate_noop!(App: WpFractionalScaleManagerV1);
