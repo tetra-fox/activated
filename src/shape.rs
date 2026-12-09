@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShaperFont, Tag, unicode};
 use unicode_bidi::{BidiInfo, Level};
 
@@ -160,7 +160,7 @@ impl Text<'_> {
       Vec::new()
     };
     harfrust::shape(font, &mut buffer, ShapeOptions::new().features(&features))
-      .map_err(|error| anyhow!("cannot shape {:?}: {error:?}", &self.text[range.clone()]))?;
+      .with_context(|| format!("cannot shape {:?}", &self.text[range.clone()]))?;
 
     let infos = buffer.glyph_infos();
     let positions = buffer.glyph_positions();
