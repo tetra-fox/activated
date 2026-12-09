@@ -21,6 +21,9 @@ use crate::output::Wanted;
 use crate::render::Spec;
 use app::App;
 
+/// Context of a failure while the compositor's initial state is read.
+const INITIAL_STATE: &str = "cannot read the compositor's initial state";
+
 /// Shows `spec` as an overlay until the compositor connection ends.
 ///
 /// The primary output is the one the compositor announces as such, and the
@@ -52,11 +55,11 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
 
   // delivers the events of the objects bound in App::new: the details of
   // every output and the output order
-  queue.roundtrip(&mut app)?;
+  queue.roundtrip(&mut app).context(INITIAL_STATE)?;
   if app.extends_heads() {
     // the head extensions were requested while handling the first round, so
     // the primary output arrives one round later
-    queue.roundtrip(&mut app)?;
+    queue.roundtrip(&mut app).context(INITIAL_STATE)?;
   }
   // the watcher listens before the first value is read, so no reload falls
   // between the two
