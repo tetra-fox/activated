@@ -187,7 +187,7 @@ impl Text<'_> {
 pub fn is_rtl(title: &str, body: &str) -> bool {
   [title, body]
     .into_iter()
-    .map(unicode_bidi::get_base_direction)
+    .map(unicode_bidi::get_base_direction_full)
     .find(|direction| *direction != unicode_bidi::Direction::Mixed)
     .is_some_and(|direction| direction == unicode_bidi::Direction::Rtl)
 }
@@ -242,6 +242,9 @@ mod tests {
     assert!(is_rtl("تنشيط Windows", "Go to Settings"));
     // digits and punctuation have no direction of their own
     assert!(is_rtl("123 ", "עבור אל"));
+    // a first line without letters decides nothing either
+    assert!(is_rtl("1\nעבור", "Go"));
+    assert!(is_rtl("\nעבור", ""));
     assert!(!is_rtl("", ""));
   }
 
