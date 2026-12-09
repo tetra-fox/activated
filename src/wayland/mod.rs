@@ -36,10 +36,14 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
   let (globals, mut queue) =
     registry_queue_init(&connection).context("cannot list Wayland globals")?;
   let handle = queue.handle();
+  let mut event_loop: EventLoop<App> =
+    EventLoop::try_new().context("cannot create an event loop")?;
+  let sources = event_loop.handle();
   // the preference arrives later and off is what Windows starts from
   let mut app = App::new(
     &globals,
     &handle,
+    sources.clone(),
     spec,
     wanted,
     high_contrast.unwrap_or(false),
@@ -55,9 +59,6 @@ pub fn run(spec: Spec, wanted: Wanted, high_contrast: Option<bool>) -> Result<()
   }
   app.start(&handle);
 
-  let mut event_loop: EventLoop<App> =
-    EventLoop::try_new().context("cannot create an event loop")?;
-  let sources = event_loop.handle();
   WaylandSource::new(connection, queue)
     .insert(sources.clone())
     .map_err(|error| anyhow!("cannot watch the compositor connection: {error}"))?;

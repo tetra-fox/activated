@@ -1,9 +1,13 @@
 //! Client state and the handlers that turn compositor events into redraws.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use cosmic_protocols::output_management::v1::client::zcosmic_output_manager_v1::ZcosmicOutputManagerV1;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::reexports::calloop::LoopHandle;
+use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
@@ -34,6 +38,10 @@ use super::scale::Scale;
 use crate::output::{self, Problem, Wanted};
 use crate::render::{Renderer, Slot, Spec, Target};
 use crate::watermark::position::Work;
+
+/// How long to wait before an overlay that the compositor closed is put back.
+/// A compositor that keeps closing it gets one attempt per pause.
+const RETRY: Duration = Duration::from_secs(1);
 
 /// Namespace of the layer surface, for compositor rules.
 const NAMESPACE: &str = "activated";
@@ -71,6 +79,10 @@ pub struct App {
   shown: Vec<Shown>,
   /// The problem last met while putting an overlay on an output.
   creation: Problem,
+  queue: QueueHandle<App>,
+  event_loop: LoopHandle<'static, App>,
+  /// Whether a retry after a closed overlay is already on its way.
+  retrying: bool,
 }
 
 impl App {
@@ -83,6 +95,7 @@ impl App {
   pub fn new(
     globals: &GlobalList,
     handle: &QueueHandle<App>,
+    event_loop: LoopHandle<'static, App>,
     spec: Spec,
     wanted: Wanted,
     high_contrast: bool,
@@ -130,6 +143,9 @@ impl App {
       started: false,
       shown: Vec::new(),
       creation: Problem::default(),
+      queue: handle.clone(),
+      event_loop,
+      retrying: false,
     })
   }
 
@@ -340,11 +356,27 @@ fn screen_width(outputs: &OutputState, output: &WlOutput) -> Result<i32> {
 
 impl LayerShellHandler for App {
   fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-    // the compositor closes the surface when its output goes away. the
-    // removal of that output selects where to show again
     self
       .shown
       .retain(|shown| !shown.overlay.is_root(layer.wl_surface()));
+    // the compositor closes the surface when its output goes away, and the
+    // removal of that output selects where to show again. it may also close
+    // it while the output stays, and then nothing else brings it back
+    if self.retrying {
+      return;
+    }
+    let retry = self
+      .event_loop
+      .insert_source(Timer::from_duration(RETRY), |_, (), app| {
+        app.retrying = false;
+        let queue = app.queue.clone();
+        app.select(&queue, None);
+        TimeoutAction::Drop
+      });
+    match retry {
+      Ok(_) => self.retrying = true,
+      Err(error) => eprintln!("activated: warning: cannot put a closed overlay back: {error}"),
+    }
   }
 
   fn configure(
