@@ -106,7 +106,7 @@ impl Renderer {
     let shaper = Shaper::new(Arc::clone(&font), spec.font_index).with_context(unusable)?;
     // opened once here, so a file FreeType cannot use is an error at startup
     // and not at the first frame
-    let title = units::pixel_height(TITLE_POINTS, units::dpi(120));
+    let title = units::pixel_height(TITLE_POINTS, units::BASE_DPI);
     Font::open(
       &library,
       &font,
@@ -140,7 +140,7 @@ impl Renderer {
   ///
   /// Fails when the font cannot be opened or a glyph cannot be drawn.
   pub fn frame<'a>(&self, slot: &'a mut Slot, target: &Target) -> Result<Frame<'a>> {
-    let dpi = units::dpi(target.scale_120);
+    let dpi = units::dpi(target.scale_120)?;
     let bitmap = self.bitmap(slot, dpi, target.width)?;
     let size = (
       i32::try_from(bitmap.width())?,
