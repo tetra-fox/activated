@@ -5,6 +5,7 @@ mod cosmic;
 mod hyprland;
 mod kde;
 mod overlay;
+mod primary;
 mod scale;
 
 use anyhow::{Context, Result};
