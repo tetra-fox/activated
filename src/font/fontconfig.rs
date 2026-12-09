@@ -35,10 +35,16 @@ pub fn lookup(family: &str) -> Result<FontFile> {
 
 /// Returns fontconfig's best match for `family` and the family it found.
 fn best_match(fontconfig: &Fontconfig, family: &CStr) -> Result<(FontFile, String)> {
-  let mut pattern = Pattern::new(fontconfig)?;
-  pattern.add_string(FC_FAMILY, family)?;
-  let found = pattern.font_match()?;
-  let path = PathBuf::from(found.filename()?);
+  let wanted = family.to_string_lossy();
+  let mut pattern = Pattern::new(fontconfig).context("fontconfig cannot make a pattern")?;
+  pattern
+    .add_string(FC_FAMILY, family)
+    .with_context(|| format!("fontconfig cannot ask for family {wanted}"))?;
+  let found = pattern
+    .font_match()
+    .with_context(|| format!("no font found for family {wanted}"))?;
+  let unreadable = || format!("cannot read the font found for family {wanted}");
+  let path = PathBuf::from(found.filename().with_context(unreadable)?);
   // a pattern without an index describes a single-face file
   let index = found.face_index().unwrap_or(0);
   let font = FontFile {
@@ -46,5 +52,6 @@ fn best_match(fontconfig: &Fontconfig, family: &CStr) -> Result<(FontFile, Strin
     index: isize::try_from(index)?,
     substitute: None,
   };
-  Ok((font, found.get_string(FC_FAMILY)?.to_owned()))
+  let family = found.get_string(FC_FAMILY).with_context(unreadable)?;
+  Ok((font, family.to_owned()))
 }
