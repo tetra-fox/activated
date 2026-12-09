@@ -44,7 +44,8 @@ impl Bitmap {
   /// Blends black-on-white text into the bitmap in the watermark's gray.
   ///
   /// `rgb` holds rows of `width` pixels of 3 bytes each. Its top-left pixel
-  /// lands on (`left`, `top`). The parts outside the bitmap are skipped.
+  /// lands on (`left`, `top`). The parts outside the bitmap are skipped, and a
+  /// bitmap without width takes nothing.
   ///
   /// # Panics
   ///
@@ -52,6 +53,9 @@ impl Bitmap {
   pub fn blend_text(&mut self, left: usize, top: usize, rgb: &[u8], width: usize) {
     let stride = width * RGB_BYTES_PER_PIXEL;
     assert_eq!(rgb.len() % stride, 0, "whole rows");
+    if self.width == 0 {
+      return;
+    }
     let dst_stride = self.width * BYTES_PER_PIXEL;
     let dst_rows = self.data.chunks_exact_mut(dst_stride).skip(top);
     for (src_row, dst_row) in rgb.chunks_exact(stride).zip(dst_rows) {
@@ -73,7 +77,7 @@ impl Bitmap {
 
 /// Returns how much of a pixel the text covers, from its black-on-white color.
 ///
-/// The three subpixels weigh 1:2:1 and the sum wraps to 8 bits, as in Windows.
+/// The three subpixels weigh 1:2:1, as in Windows.
 fn coverage(red: u8, green: u8, blue: u8) -> u8 {
   let sum = u32::from(blue) + 2 * u32::from(green) + u32::from(red);
   // 255 * 4 >> 2 is 255, so the shifted sum always fits
@@ -130,6 +134,13 @@ mod tests {
     bitmap.apply_opacity();
     // 168 * 192 / 255 = 126.49, 255 * 192 / 255 = 192
     assert_eq!(bitmap.data(), [126, 126, 126, 192]);
+  }
+
+  #[test]
+  fn a_bitmap_without_width_takes_no_text() {
+    let mut bitmap = Bitmap::new(0, 1);
+    bitmap.blend_text(0, 0, &[0; 3], 1);
+    assert!(bitmap.data().is_empty());
   }
 
   #[test]
