@@ -93,7 +93,10 @@ fn main() -> ExitCode {
   let run = || {
     let font = font::resolve(args.font, args.font_index)?;
     if let Some(family) = &font.substitute {
-      eprintln!("activated: warning: font Segoe UI is not installed, drawing with {family}");
+      eprintln!(
+        "activated: warning: font {} is not installed, drawing with {family}",
+        font::FAMILY
+      );
     }
     let spec = Spec {
       title: args.title,

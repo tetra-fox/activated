@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 
 /// Family Windows draws the English watermark in.
-const FAMILY: &str = "Segoe UI";
+pub const FAMILY: &str = "Segoe UI";
 
 /// A face in a font file.
 #[derive(Debug, Clone, PartialEq, Eq)]
